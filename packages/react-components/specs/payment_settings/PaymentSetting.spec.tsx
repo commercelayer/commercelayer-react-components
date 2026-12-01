@@ -1256,3 +1256,172 @@ describe("<PaymentSetting> saving a card", () => {
     expect(createPaymentSessionMock.mock.calls[0]?.[0]).not.toHaveProperty("vaulting")
   })
 })
+
+/**
+ * Selecting for the shopper when there is nothing to choose between.
+ *
+ * The count is taken on what the order offers, not on what is rendered: a
+ * setting this library skips is still an option the shopper has.
+ */
+describe("<PaymentSetting autoSelectSinglePaymentSetting>", () => {
+  const GIFT_CARD = { id: "ps-gift", type: "payment_setting_gift_cards", name: "Gift card" }
+  const SESSION_MANUAL = {
+    id: "session-manual",
+    status: "unpaid",
+    created_at: "2026-12-01T10:00:00Z",
+    payment_setting: MANUAL,
+  }
+
+  function renderAutoSelect(
+    currentOrder: Partial<Order>,
+    props: { auto?: boolean | (() => void); readonly?: boolean } = {}
+  ) {
+    const tree = (o: Partial<Order>) => (
+      <Wrapper currentOrder={o}>
+        <PaymentSetting
+          autoSelectSinglePaymentSetting={props.auto ?? true}
+          readonly={props.readonly}
+        >
+          {({ errors }) => (
+            <>
+              <PaymentSettingName data-testid="name" />
+              {errors.length > 0 ? <span data-testid="error">{errors[0]?.message}</span> : null}
+            </>
+          )}
+        </PaymentSetting>
+      </Wrapper>
+    )
+    const result = render(tree(currentOrder))
+    return { ...result, rerenderWith: (o: Partial<Order>) => result.rerender(tree(o)) }
+  }
+
+  it("selects the only setting the order offers", async () => {
+    renderAutoSelect(order())
+    await waitFor(() => {
+      expect(createPaymentSessionMock).toHaveBeenCalledTimes(1)
+    })
+    expect(createPaymentSessionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ orderId: "order-1", paymentSettingId: "ps-manual" })
+    )
+    await waitFor(() => {
+      expect(getOrder).toHaveBeenCalledWith("order-1")
+    })
+  })
+
+  it("calls the function once the setting is selected", async () => {
+    const callback = vi.fn()
+    renderAutoSelect(order(), { auto: callback })
+    await waitFor(() => {
+      expect(callback).toHaveBeenCalledTimes(1)
+    })
+    expect(createPaymentSessionMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("leaves gift card settings out of the count", async () => {
+    renderAutoSelect(order({ available_payment_settings: [MANUAL, GIFT_CARD] } as never))
+    await waitFor(() => {
+      expect(createPaymentSessionMock).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // One radio rendered, two options offered: choosing would commit the shopper
+  // to the one they can see.
+  it("does not select when a skipped setting is offered too", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const callback = vi.fn()
+    renderAutoSelect(order({ available_payment_settings: [MANUAL, STRIPE] } as never), {
+      auto: callback,
+    })
+    expect(screen.getAllByTestId("name")).toHaveLength(1)
+    await act(async () => {})
+    expect(createPaymentSessionMock).not.toHaveBeenCalled()
+    expect(callback).not.toHaveBeenCalled()
+  })
+
+  it("does not select a setting it cannot offer", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    renderAutoSelect(order({ available_payment_settings: [STRIPE] } as never))
+    await act(async () => {})
+    expect(createPaymentSessionMock).not.toHaveBeenCalled()
+  })
+
+  it("keeps a selection already on the order, and still calls the function", async () => {
+    const callback = vi.fn()
+    renderAutoSelect(order({ payment_sessions: [SESSION_MANUAL] } as never), { auto: callback })
+    await waitFor(() => {
+      expect(callback).toHaveBeenCalledTimes(1)
+    })
+    expect(createPaymentSessionMock).not.toHaveBeenCalled()
+  })
+
+  // Before the include is fetched, an order with a selection reads as one
+  // without, and selecting would create a second session.
+  it("waits for the order's payment sessions", async () => {
+    const { rerenderWith } = renderAutoSelect(order({ payment_sessions: undefined } as never))
+    await act(async () => {})
+    expect(createPaymentSessionMock).not.toHaveBeenCalled()
+
+    rerenderWith(order({ payment_sessions: [SESSION_MANUAL] } as never))
+    await act(async () => {})
+    expect(createPaymentSessionMock).not.toHaveBeenCalled()
+  })
+
+  it("does not select on a readonly list", async () => {
+    renderAutoSelect(order(), { readonly: true })
+    await act(async () => {})
+    expect(createPaymentSessionMock).not.toHaveBeenCalled()
+  })
+
+  it("does not select an order the gift cards already cover", async () => {
+    renderAutoSelect(
+      order({
+        total_amount_with_taxes_cents: 1000,
+        available_payment_settings: [MANUAL, GIFT_CARD],
+        payment_sessions: [{ id: "session-gift", amount_cents: 1000, payment_setting: GIFT_CARD }],
+      } as never)
+    )
+    await act(async () => {})
+    expect(createPaymentSessionMock).not.toHaveBeenCalled()
+  })
+
+  it("waits while a payment is under way", async () => {
+    setCollecting("order-1", true)
+    renderAutoSelect(order())
+    await act(async () => {})
+    expect(createPaymentSessionMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      setCollecting("order-1", false)
+    })
+    await waitFor(() => {
+      expect(createPaymentSessionMock).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it("tries once per order, so a failed selection is not retried", async () => {
+    createPaymentSessionMock.mockRejectedValue(new Error("Amount cents must be greater than 0"))
+    const callback = vi.fn()
+    const { rerenderWith } = renderAutoSelect(order(), { auto: callback })
+    await waitFor(() => {
+      expect(screen.getByTestId("error").textContent).toBe("Amount cents must be greater than 0")
+    })
+
+    // A refetch hands back a new order object with nothing selected.
+    rerenderWith(order())
+    await act(async () => {})
+    expect(createPaymentSessionMock).toHaveBeenCalledTimes(1)
+    expect(callback).not.toHaveBeenCalled()
+  })
+
+  it("does nothing without the prop", async () => {
+    render(
+      <Wrapper currentOrder={order()}>
+        <PaymentSetting>
+          <PaymentSettingName data-testid="name" />
+        </PaymentSetting>
+      </Wrapper>
+    )
+    await act(async () => {})
+    expect(createPaymentSessionMock).not.toHaveBeenCalled()
+  })
+})

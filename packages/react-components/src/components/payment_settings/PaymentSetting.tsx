@@ -56,6 +56,54 @@ const IMPLEMENTED_SETTING_TYPES = [
   "payment_setting_checkout_coms",
 ] as const
 
+/**
+ * Why this library cannot offer a setting, or `null` when it can.
+ *
+ * Either it has no implementation yet, or it is implemented but unusable on
+ * this order: switched off, or missing the credential its gateway UI needs.
+ * Both are skipped rather than rendered inert, because a radio button that does
+ * nothing when clicked is worse than no radio button. From the shopper's side
+ * the two cases look the same anyway.
+ */
+function unsupportedReason(setting: PaymentSettingResource): string | null {
+  const implemented = IMPLEMENTED_SETTING_TYPES.includes(
+    setting.type as (typeof IMPLEMENTED_SETTING_TYPES)[number]
+  )
+  if (!implemented) return "not implemented yet"
+  return paymentSettingUnusableReason(setting) ?? null
+}
+
+/**
+ * The setting to select for the shopper, when the order offers exactly one.
+ *
+ * Counted on the raw `available_payment_settings`, gift cards aside, and never
+ * on the settings rendered. An organization with one setting implemented and
+ * others not gets one radio button, but its shoppers are offered several
+ * options. Choosing for them would commit the order to the one they can see.
+ */
+function singleOfferedSetting(order: Order): PaymentSettingResource | undefined {
+  const offered = (order.available_payment_settings ?? []).filter(
+    (setting) => setting.type !== GIFT_CARD_SETTING_TYPE
+  )
+  if (offered.length !== 1) return undefined
+  const [setting] = offered
+  return setting != null && unsupportedReason(setting) == null ? setting : undefined
+}
+
+/**
+ * Whether the order carries its payment sessions, each with its setting.
+ *
+ * Until the include this component registers has been fetched,
+ * `payment_sessions` is missing. An order that already has a selection would
+ * then read as one without, and selecting would create a second session.
+ */
+function paymentSessionsLoaded(order: Order): boolean {
+  return (
+    Array.isArray(order.payment_sessions) &&
+    order.payment_sessions.every((session) => session.payment_setting != null)
+  )
+}
+
 export interface PaymentSettingOnSelectParams {
   setting: PaymentSettingResource
   /** The order as refetched after the selection was stored. */
@@ -132,6 +180,29 @@ interface Props {
    * once nothing is left to pay.
    */
   readonly?: boolean
+  /**
+   * Select the payment setting for the shopper when the order offers only one.
+   * The counterpart of `<PaymentMethod>`'s `autoSelectSinglePaymentMethod`.
+   *
+   * It selects only when all of these hold:
+   * - the order's `available_payment_settings`, gift cards aside, holds exactly
+   *   one setting, and this library can offer it. Settings it skips still count,
+   *   so it never chooses while the shopper has options they cannot see;
+   * - no payment method is selected yet;
+   * - something is left to pay after the gift cards;
+   * - no payment is under way, and this component is not `readonly`.
+   *
+   * It selects the way the radio button does, so `onSelect` fires as usual. It
+   * tries once per order while mounted, so a failed selection is never retried
+   * in a loop. After a failed selection, or a declined payment that leaves
+   * nothing selected, the shopper selects again, as with several settings.
+   *
+   * A function is called once the only setting is selected, whether this
+   * selected it or the order already had it, for example after a reload.
+   *
+   * Pass it to one `<PaymentSetting>` per order: each instance selects on its own.
+   */
+  autoSelectSinglePaymentSetting?: boolean | (() => void)
   /**
    * Fired once the selection has been stored and the order refetched — not on
    * click. The counterpart of `<PaymentMethod>`'s `onClick`.
@@ -216,6 +287,7 @@ export function PaymentSetting({
   readonly,
   returnUrl,
   loader,
+  autoSelectSinglePaymentSetting,
 }: Props): JSX.Element | null {
   const paymentsModel = usePaymentsModel()
   const { isCovered, remainingAmountCents } = usePaymentSessionsState()
@@ -298,6 +370,48 @@ export function PaymentSetting({
   useStripeRedirectResume()
   useCheckoutComRedirectResume()
 
+  // `selectSetting` is declared below the early returns, so the effect reaches
+  // it through a ref. The effect runs after the render that assigned it.
+  const selectSettingRef = useRef<((setting: PaymentSettingResource) => Promise<boolean>) | null>(
+    null
+  )
+  // The callback is read through a ref, so an inline function does not re-run
+  // the effect on every render.
+  const autoSelectCallbackRef = useRef(autoSelectSinglePaymentSetting)
+  autoSelectCallbackRef.current = autoSelectSinglePaymentSetting
+  const autoSelect =
+    autoSelectSinglePaymentSetting != null && autoSelectSinglePaymentSetting !== false
+  // The order the single setting was handled for: selected, attempted, or found
+  // already selected. Once per order, so a failed creation is not retried on
+  // every refetch.
+  const autoSelectedOrderId = useRef<string | null>(null)
+  useEffect(() => {
+    if (!autoSelect) return
+    if (paymentsModel !== "payment_sessions" || order == null || accessToken == null) return
+    if (autoSelectedOrderId.current === order.id) return
+    // Not marked as handled: each of these can change while the shopper is on
+    // the page, and the selection is still due once it does.
+    if (readonly === true || isCovered || collecting) return
+    const setting = singleOfferedSetting(order)
+    if (setting == null || !paymentSessionsLoaded(order)) return
+
+    autoSelectedOrderId.current = order.id
+    const notify = (): void => {
+      const callback = autoSelectCallbackRef.current
+      if (typeof callback === "function") callback()
+    }
+    const current = findCurrentPaymentSession({ paymentSessions: order.payment_sessions })
+    if (current != null) {
+      // A session for a setting no longer offered is left alone: it is not
+      // this component's to replace.
+      if (current.payment_setting?.id === setting.id) notify()
+      return
+    }
+    void selectSettingRef.current?.(setting).then((selected) => {
+      if (selected) notify()
+    })
+  }, [autoSelect, paymentsModel, order, accessToken, readonly, isCovered, collecting])
+
   if (paymentsModel !== "payment_sessions" || order == null) return null
 
   // Nothing left to pay means nothing to choose. Gift cards can cover an order
@@ -315,29 +429,12 @@ export function PaymentSetting({
     // Skipped silently — they are implemented, just elsewhere.
     if (setting.type === GIFT_CARD_SETTING_TYPE) return false
 
-    const implemented = IMPLEMENTED_SETTING_TYPES.includes(
-      setting.type as (typeof IMPLEMENTED_SETTING_TYPES)[number]
-    )
-    if (!implemented) {
+    const unsupported = unsupportedReason(setting)
+    if (unsupported != null) {
       if (process.env.NODE_ENV !== "production") {
         // Without this, an organization whose only configured settings are
-        // unimplemented gets a checkout with no payment options and no clue why.
-        console.warn(
-          `[commercelayer] <PaymentSetting> skipped "${setting.type}": not implemented yet.`
-        )
-      }
-      return false
-    }
-
-    // Implemented, but not usable on this order: switched off, or missing the
-    // credential its gateway UI needs. Skipped for the same reason an
-    // unimplemented type is — a radio button that does nothing when clicked is
-    // worse than no radio button — and from the shopper's side the two cases
-    // are indistinguishable anyway.
-    const unusable = paymentSettingUnusableReason(setting)
-    if (unusable != null) {
-      if (process.env.NODE_ENV !== "production") {
-        console.warn(`[commercelayer] <PaymentSetting> skipped "${setting.type}": ${unusable}.`)
+        // skipped gets a checkout with no payment options and no clue why.
+        console.warn(`[commercelayer] <PaymentSetting> skipped "${setting.type}": ${unsupported}.`)
       }
       return false
     }
@@ -358,17 +455,20 @@ export function PaymentSetting({
    * one would otherwise be adopted, and the current one is cleared like any
    * superseded selection. For a gateway that has found its session unusable in
    * a way the reuse predicate cannot see.
+   *
+   * Resolves `true` once the selection is stored, `false` when it was refused
+   * or failed.
    */
   const selectSetting = async (
     setting: PaymentSettingResource,
     choice: { vaulting?: boolean; replace?: boolean } = {}
-  ): Promise<void> => {
-    if (accessToken == null || order == null) return
-    if (selectionInFlight.current) return
+  ): Promise<boolean> => {
+    if (accessToken == null || order == null) return false
+    if (selectionInFlight.current) return false
     // A payment is under way, and it belongs to the session it started on.
     // Switching now would unmount the gateway collecting it, which discards
     // whatever it had in flight without stopping the payment.
-    if (isCollecting(order.id)) return
+    if (isCollecting(order.id)) return false
     selectionInFlight.current = true
     setSelectionErrors(null)
     setPendingSettingId(setting.id)
@@ -473,13 +573,16 @@ export function PaymentSetting({
           paymentSettingId: setting.id,
         }),
       })
+      return true
     } catch (error) {
       setSelectionErrors({ settingId: setting.id, errors: [selectionError(error)] })
+      return false
     } finally {
       selectionInFlight.current = false
       setPendingSettingId(null)
     }
   }
+  selectSettingRef.current = selectSetting
 
   // One selection for the whole order, not one per setting. Switching setting
   // leaves the previous session behind — it is inert and may not be deletable
