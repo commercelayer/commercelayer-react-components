@@ -13,7 +13,7 @@
 - `<PaymentSetting>` renders only the settings this library implements, so "one setting rendered" was not "one option offered".
 - Under the right condition it could not fire on any organization that still had unimplemented settings, so it would have shipped untested.
 
-Adyen, Stripe, Braintree, PayPal, Checkout.com and manual settings are now implemented. On the staging organization the `KR` market offers a single setting, "PayPal sandbox vault", so the prop can be tested end to end.
+Adyen, Stripe, Braintree, PayPal, Checkout.com and manual settings are now implemented. On the staging organization the `USANEWPAYMENTS-SINGLE` market, created for this, offers a single Stripe setting, so the prop can be tested end to end.
 
 ## Decision
 
@@ -54,4 +54,4 @@ The callback is read through a ref, and the effect depends on whether the prop i
 - **The includes have to be registered before the order is fetched.** mfe-checkout mounts `<PaymentSetting>` early for this reason already. An application mounting it later never gets the sessions loaded, and the prop then does nothing rather than duplicating a session.
 - **Tests:**
   - Specs in `PaymentSetting.spec.tsx` cover each condition, the callback, waiting for the sessions, and no retry after a failed creation.
-  - mfe-checkout's `payment-sessions-auto-select.spec.ts` mints its order in the `KR` market. It checks that the payment step opens with the setting selected, that a reload keeps one session, and that the order is paid through PayPal.
+  - mfe-checkout's `payment-sessions-auto-select.spec.ts` mints its order in the `USANEWPAYMENTS-SINGLE` market. It checks that the payment step opens with the setting selected, that a reload keeps one session, and that the order is paid with a Stripe card.
