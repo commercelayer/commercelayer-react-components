@@ -278,6 +278,9 @@ than written blind: under the correct condition it cannot fire on any organizati
 still has unimplemented settings, so it would ship untested against the real API. Pick it
 up with the second setting, when the rendered list and the real one start to converge.
 
+_Built on 2026-12-01 as `autoSelectSinglePaymentSetting`, on this condition:
+`2026-12-01-auto-select-single-payment-setting.md`._
+
 Note that selecting is not a neutral gesture on either model. Creating a Payment Session
 makes `new_payments_engaged?` true and the API then stops serving
 `available_payment_methods` — observed: an order went from one available method to zero the
