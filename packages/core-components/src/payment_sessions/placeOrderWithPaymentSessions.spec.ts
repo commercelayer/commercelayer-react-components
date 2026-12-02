@@ -172,20 +172,36 @@ describe("placeOrderWithPaymentSessions", () => {
     ])
   })
 
+  // Fake timers, because measuring real time is flaky: a Node timer can fire a
+  // millisecond before Date.now() says it is due.
   it("waits between attempts", async () => {
-    const sdk = stubSdk()
-    sdk._placeable.mockRejectedValue(refusal())
-    const started = Date.now()
+    vi.useFakeTimers()
+    try {
+      const sdk = stubSdk()
+      sdk._placeable.mockRejectedValue(refusal())
 
-    await placeOrderWithPaymentSessions({
-      accessToken: ACCESS_TOKEN,
-      order: order([session()]),
-      attempts: 3,
-      intervalMs: 20,
-    })
+      const result = placeOrderWithPaymentSessions({
+        accessToken: ACCESS_TOKEN,
+        order: order([session()]),
+        attempts: 3,
+        intervalMs: 20,
+      })
 
-    // Two gaps between three attempts, and no trailing wait after the last.
-    expect(Date.now() - started).toBeGreaterThanOrEqual(40)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sdk._placeable).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(19)
+      expect(sdk._placeable).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(sdk._placeable).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(20)
+      expect(sdk._placeable).toHaveBeenCalledTimes(3)
+
+      // No trailing wait after the last attempt.
+      await expect(result).resolves.toMatchObject({ timedOut: true })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("rethrows an error that is not a placeability refusal", async () => {
