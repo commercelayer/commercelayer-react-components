@@ -99,7 +99,11 @@ function order(overrides: Record<string, unknown> = {}): Partial<Order> {
 const getOrder = vi.fn()
 
 function renderPayPal(currentOrder: Partial<Order> = order()) {
-  return render(
+  return render(payPalTree(currentOrder))
+}
+
+function payPalTree(currentOrder: Partial<Order> = order()) {
+  return (
     <CommerceLayerContext.Provider value={{ accessToken: "token" } as never}>
       <OrderContext.Provider
         value={
@@ -135,11 +139,34 @@ async function renderAvailable() {
   return result
 }
 
-/** Play the shopper clicking PayPal's button; returns how the click was answered. */
+/** What PayPal's `resolve()` and `reject()` resolve to: the popup stays on `true`. */
+const KEEP_POPUP = true
+const CLOSE_POPUP = false
+
+/**
+ * Play the shopper clicking PayPal's button. PayPal reads its answer from what
+ * `onClick` resolves to, so that comes back as `answer`, beside the actions.
+ */
 async function click() {
-  const actions = { resolve: vi.fn(async () => {}), reject: vi.fn(async () => {}) }
+  const actions = {
+    resolve: vi.fn(async () => KEEP_POPUP),
+    reject: vi.fn(async () => CLOSE_POPUP),
+  }
+  let answer: unknown
   await act(async () => {
-    await pp.options.onClick({}, actions)
+    answer = await pp.options.onClick({}, actions)
+  })
+  return { ...actions, answer }
+}
+
+/** Play PayPal handing over the rendered button's enable and disable actions. */
+function init() {
+  const actions = {
+    enable: vi.fn(async () => {}),
+    disable: vi.fn(async () => {}),
+  }
+  act(() => {
+    pp.options.onInit({}, actions)
   })
   return actions
 }
@@ -259,10 +286,39 @@ describe("<PaymentSettingBraintreePayPal> the click", () => {
 
     const actions = await click()
 
-    expect(actions.reject).toHaveBeenCalled()
+    expect(actions.answer).toBe(CLOSE_POPUP)
     expect(actions.resolve).not.toHaveBeenCalled()
     expect(authorizeGiftCardsMock).not.toHaveBeenCalled()
     expect(screen.getByTestId("paypal-error").textContent).toBe("TermsNotAccepted")
+  })
+
+  it("renders the button disabled before the terms are accepted", async () => {
+    permitted.value = false
+    await renderAvailable()
+
+    const actions = init()
+
+    expect(actions.disable).toHaveBeenCalled()
+    expect(actions.enable).not.toHaveBeenCalled()
+  })
+
+  it("renders the button enabled once the terms are accepted", async () => {
+    await renderAvailable()
+
+    const actions = init()
+
+    expect(actions.disable).not.toHaveBeenCalled()
+  })
+
+  it("enables the button when the terms are accepted after it rendered", async () => {
+    permitted.value = false
+    const { rerender } = await renderAvailable()
+    const actions = init()
+
+    permitted.value = true
+    rerender(payPalTree())
+
+    expect(actions.enable).toHaveBeenCalled()
   })
 
   // Before the money: a refused PayPal payment must never leave gift cards
@@ -275,7 +331,7 @@ describe("<PaymentSettingBraintreePayPal> the click", () => {
 
     expect(authorizeGiftCardsMock).toHaveBeenCalled()
     expect(getOrder).toHaveBeenCalledWith("order-1")
-    expect(actions.resolve).toHaveBeenCalled()
+    expect(actions.answer).toBe(KEEP_POPUP)
   })
 
   it("closes the popup when a gift card is refused", async () => {
@@ -287,7 +343,7 @@ describe("<PaymentSettingBraintreePayPal> the click", () => {
 
     const actions = await click()
 
-    expect(actions.reject).toHaveBeenCalled()
+    expect(actions.answer).toBe(CLOSE_POPUP)
     expect(screen.getByTestId("paypal-error").textContent).toBe("GiftCardRefused")
   })
 
@@ -445,7 +501,7 @@ describe("<PaymentSettingBraintreePayPal> the payment-method lock", () => {
 
     const actions = await click()
 
-    expect(actions.reject).toHaveBeenCalled()
+    expect(actions.answer).toBe(CLOSE_POPUP)
     expect(actions.resolve).not.toHaveBeenCalled()
     expect(authorizeGiftCardsMock).not.toHaveBeenCalled()
   })
