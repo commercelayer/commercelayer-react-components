@@ -23,6 +23,7 @@ import {
   sessionAmount,
 } from "#utils/braintree"
 import { isCollecting, setCollecting, setOutOfBandCollection } from "#utils/paymentGatewayStore"
+import { paypalPaymentDetails } from "#utils/paypalLineItems"
 import { authorizeWalletGiftCards, type GiftCardReconciliation } from "#utils/walletGiftCards"
 
 /**
@@ -293,14 +294,27 @@ function PayPalButton({
       onClick: async (_data, actions) => await onClick(actions),
       createOrder: async () => {
         const current = latestRef.current
-        return await checkout.createPayment({
+        const payment = {
           flow: "checkout",
           intent: "authorize",
           // The session's amount — the remainder after the gift cards — in
           // the currency the SDK was loaded with.
           amount: sessionAmount(current.session),
           currency: current.session.currency_code ?? undefined,
-        } as never)
+        }
+        const details = paypalPaymentDetails(current.order, current.session)
+        if (details == null) return await checkout.createPayment(payment as never)
+        try {
+          return await checkout.createPayment({ ...payment, ...details } as never)
+        } catch (error) {
+          // Braintree answers a payment PayPal will not create with a 422,
+          // which braintree-web reports as an invalid option: the lines are
+          // the only thing this attempt adds, so the payment goes again
+          // without them, as it went before they were sent. Anything else —
+          // the network, a setup error — would fail the second try too.
+          if (braintreeErrorCode(error) !== "PAYPAL_INVALID_PAYMENT_OPTION") throw error
+          return await checkout.createPayment(payment as never)
+        }
       },
       onApprove: async (data) => {
         await onApprove(checkout, data)
