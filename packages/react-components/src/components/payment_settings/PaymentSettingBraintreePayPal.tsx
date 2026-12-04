@@ -23,6 +23,7 @@ import {
   sessionAmount,
 } from "#utils/braintree"
 import { isCollecting, setCollecting, setOutOfBandCollection } from "#utils/paymentGatewayStore"
+import { paypalPaymentDetails } from "#utils/paypalLineItems"
 import { authorizeWalletGiftCards, type GiftCardReconciliation } from "#utils/walletGiftCards"
 
 /**
@@ -38,8 +39,19 @@ const PAYPAL_NAMESPACE = "commercelayerBraintreePayPal"
 
 /** The slice of PayPal's JS SDK this component drives. */
 interface PayPalButtonsActions {
-  resolve: () => Promise<void>
-  reject: () => Promise<void>
+  /**
+   * The answers `onClick` has to **return**. PayPal opens its popup on the
+   * click itself and keeps it open unless `onClick` resolves to what `reject()`
+   * resolves to: calling it without returning the result closes nothing.
+   */
+  resolve: () => Promise<unknown>
+  reject: () => Promise<unknown>
+}
+
+/** What `onInit` hands over, once per rendered button. */
+interface PayPalInitActions {
+  enable: () => Promise<unknown> | undefined
+  disable: () => Promise<unknown> | undefined
 }
 
 interface PayPalButtonsInstance {
@@ -53,7 +65,8 @@ interface PayPalSdk {
   Buttons: (options: {
     fundingSource: string
     style?: PaymentSettingBraintreePayPalStyle
-    onClick: (data: unknown, actions: PayPalButtonsActions) => Promise<void>
+    onInit: (data: unknown, actions: PayPalInitActions) => void
+    onClick: (data: unknown, actions: PayPalButtonsActions) => Promise<unknown>
     createOrder: () => Promise<string>
     onApprove: (data: Record<string, unknown>) => Promise<void>
     onCancel: () => void
@@ -174,6 +187,8 @@ function PayPalButton({
   const [errors, setErrors] = useState<BaseError[]>([])
   const [lastErrorCode, setLastErrorCode] = useState<string | undefined>(undefined)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  /** The rendered button's `onInit` actions, handed over once per render. */
+  const initActionsRef = useRef<PayPalInitActions | null>(null)
 
   const orderId = order?.id
 
@@ -266,19 +281,40 @@ function PayPalButton({
     const buttons = paypal.Buttons({
       fundingSource: paypal.FUNDING.PAYPAL,
       style: { ...DEFAULT_STYLE, ...style },
-      onClick: async (_data, actions) => {
-        await onClick(actions)
+      onInit: (_data, actions) => {
+        // Born disabled until the terms are accepted, so PayPal opens no popup
+        // at all: a disabled button still reports its click, and `onClick`
+        // then says why nothing happened. The effect below keeps it in step
+        // with the checkbox from here on.
+        initActionsRef.current = actions
+        if (!latestRef.current.collectionPermitted) {
+          void Promise.resolve(actions.disable()).catch(() => {})
+        }
       },
+      onClick: async (_data, actions) => await onClick(actions),
       createOrder: async () => {
         const current = latestRef.current
-        return await checkout.createPayment({
+        const payment = {
           flow: "checkout",
           intent: "authorize",
           // The session's amount — the remainder after the gift cards — in
           // the currency the SDK was loaded with.
           amount: sessionAmount(current.session),
           currency: current.session.currency_code ?? undefined,
-        } as never)
+        }
+        const details = paypalPaymentDetails(current.order, current.session)
+        if (details == null) return await checkout.createPayment(payment as never)
+        try {
+          return await checkout.createPayment({ ...payment, ...details } as never)
+        } catch (error) {
+          // Braintree answers a payment PayPal will not create with a 422,
+          // which braintree-web reports as an invalid option: the lines are
+          // the only thing this attempt adds, so the payment goes again
+          // without them, as it went before they were sent. Anything else —
+          // the network, a setup error — would fail the second try too.
+          if (braintreeErrorCode(error) !== "PAYPAL_INVALID_PAYMENT_OPTION") throw error
+          return await checkout.createPayment(payment as never)
+        }
       },
       onApprove: async (data) => {
         await onApprove(checkout, data)
@@ -307,9 +343,21 @@ function PayPalButton({
       // for the rest of the page. Only the popup's hold: an approval already
       // being authorized finishes on its own and releases it then.
       releasePopup()
+      initActionsRef.current = null
       void buttons.close().catch(() => {})
     }
   }, [booted])
+
+  // Terms accepted, or un-accepted, after the button rendered: `onInit` runs
+  // once, so this is what brings the button to life for a shopper who ticks
+  // the box afterwards.
+  useEffect(() => {
+    const actions = initActionsRef.current
+    if (actions == null) return
+    const settled = collectionPermitted ? actions.enable() : actions.disable()
+    // A button already closed rejects; nothing is left to enable or disable.
+    void Promise.resolve(settled).catch(() => {})
+  }, [collectionPermitted])
 
   /**
    * Whether the order held here may be missing gift cards an earlier click
@@ -334,26 +382,25 @@ function PayPalButton({
    * PayPal's click: the gate, then the gift cards — before the popup goes on.
    *
    * PayPal awaits this, so a round trip here is fine, unlike Apple Pay's click.
-   * Rejecting closes the popup before the shopper has done anything in it.
+   * The popup is already open by then, and what this resolves to decides
+   * whether it stays: every refusal returns `actions.reject()`'s result, which
+   * closes it before the shopper has done anything in it.
    */
-  async function onClick(actions: PayPalButtonsActions): Promise<void> {
+  async function onClick(actions: PayPalButtonsActions): Promise<unknown> {
     const current = latestRef.current
     // Another route is already paying on this session — the card form, or a
     // wallet's sheet — and a second one would race it to the same Payment
     // Session. The place button shows that payment as busy.
     if (isCollecting(current.order?.id)) {
-      await actions.reject()
-      return
+      return await actions.reject()
     }
     if (!current.collectionPermitted) {
       fail("TermsNotAccepted", "Accept the terms and conditions to continue.")
-      await actions.reject()
-      return
+      return await actions.reject()
     }
     if (current.order == null || current.accessToken == null) {
       fail("NotReady", "The payment could not be started.")
-      await actions.reject()
-      return
+      return await actions.reject()
     }
     setErrors([])
     setLastErrorCode(undefined)
@@ -376,16 +423,14 @@ function PayPalButton({
       setLastErrorCode("GiftCardRefused")
       setErrors(charged.errors)
       releasePopup()
-      await actions.reject()
-      return
+      return await actions.reject()
     }
     if (charged.status === "failed") {
       fail(charged.code, charged.message)
       releasePopup()
-      await actions.reject()
-      return
+      return await actions.reject()
     }
-    await actions.resolve()
+    return await actions.resolve()
   }
 
   /** PayPal approved: hand the nonce to Commerce Layer and report the verdict. */

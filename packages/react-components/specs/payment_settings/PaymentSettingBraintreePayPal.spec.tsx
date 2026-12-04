@@ -99,7 +99,11 @@ function order(overrides: Record<string, unknown> = {}): Partial<Order> {
 const getOrder = vi.fn()
 
 function renderPayPal(currentOrder: Partial<Order> = order()) {
-  return render(
+  return render(payPalTree(currentOrder))
+}
+
+function payPalTree(currentOrder: Partial<Order> = order()) {
+  return (
     <CommerceLayerContext.Provider value={{ accessToken: "token" } as never}>
       <OrderContext.Provider
         value={
@@ -135,11 +139,34 @@ async function renderAvailable() {
   return result
 }
 
-/** Play the shopper clicking PayPal's button; returns how the click was answered. */
+/** What PayPal's `resolve()` and `reject()` resolve to: the popup stays on `true`. */
+const KEEP_POPUP = true
+const CLOSE_POPUP = false
+
+/**
+ * Play the shopper clicking PayPal's button. PayPal reads its answer from what
+ * `onClick` resolves to, so that comes back as `answer`, beside the actions.
+ */
 async function click() {
-  const actions = { resolve: vi.fn(async () => {}), reject: vi.fn(async () => {}) }
+  const actions = {
+    resolve: vi.fn(async () => KEEP_POPUP),
+    reject: vi.fn(async () => CLOSE_POPUP),
+  }
+  let answer: unknown
   await act(async () => {
-    await pp.options.onClick({}, actions)
+    answer = await pp.options.onClick({}, actions)
+  })
+  return { ...actions, answer }
+}
+
+/** Play PayPal handing over the rendered button's enable and disable actions. */
+function init() {
+  const actions = {
+    enable: vi.fn(async () => {}),
+    disable: vi.fn(async () => {}),
+  }
+  act(() => {
+    pp.options.onInit({}, actions)
   })
   return actions
 }
@@ -259,10 +286,39 @@ describe("<PaymentSettingBraintreePayPal> the click", () => {
 
     const actions = await click()
 
-    expect(actions.reject).toHaveBeenCalled()
+    expect(actions.answer).toBe(CLOSE_POPUP)
     expect(actions.resolve).not.toHaveBeenCalled()
     expect(authorizeGiftCardsMock).not.toHaveBeenCalled()
     expect(screen.getByTestId("paypal-error").textContent).toBe("TermsNotAccepted")
+  })
+
+  it("renders the button disabled before the terms are accepted", async () => {
+    permitted.value = false
+    await renderAvailable()
+
+    const actions = init()
+
+    expect(actions.disable).toHaveBeenCalled()
+    expect(actions.enable).not.toHaveBeenCalled()
+  })
+
+  it("renders the button enabled once the terms are accepted", async () => {
+    await renderAvailable()
+
+    const actions = init()
+
+    expect(actions.disable).not.toHaveBeenCalled()
+  })
+
+  it("enables the button when the terms are accepted after it rendered", async () => {
+    permitted.value = false
+    const { rerender } = await renderAvailable()
+    const actions = init()
+
+    permitted.value = true
+    rerender(payPalTree())
+
+    expect(actions.enable).toHaveBeenCalled()
   })
 
   // Before the money: a refused PayPal payment must never leave gift cards
@@ -275,7 +331,7 @@ describe("<PaymentSettingBraintreePayPal> the click", () => {
 
     expect(authorizeGiftCardsMock).toHaveBeenCalled()
     expect(getOrder).toHaveBeenCalledWith("order-1")
-    expect(actions.resolve).toHaveBeenCalled()
+    expect(actions.answer).toBe(KEEP_POPUP)
   })
 
   it("closes the popup when a gift card is refused", async () => {
@@ -287,7 +343,7 @@ describe("<PaymentSettingBraintreePayPal> the click", () => {
 
     const actions = await click()
 
-    expect(actions.reject).toHaveBeenCalled()
+    expect(actions.answer).toBe(CLOSE_POPUP)
     expect(screen.getByTestId("paypal-error").textContent).toBe("GiftCardRefused")
   })
 
@@ -304,6 +360,94 @@ describe("<PaymentSettingBraintreePayPal> the click", () => {
       amount: "51.00",
       currency: "EUR",
     })
+  })
+})
+
+describe("<PaymentSettingBraintreePayPal> the order's lines", () => {
+  /** 64.00 of goods and 7.00 of shipping; a 20.00 gift card leaves 51.00 to PayPal. */
+  const withLines = (): Partial<Order> =>
+    order({
+      currency_code: "EUR",
+      tax_included: true,
+      shipping_amount_cents: 700,
+      line_items: [
+        {
+          item_type: "skus",
+          name: "Shirt",
+          sku_code: "SHIRT",
+          quantity: 2,
+          total_amount_cents: 6400,
+        },
+        { item_type: "shipments", name: "Standard", quantity: 1, total_amount_cents: 700 },
+      ],
+    })
+
+  const WITH_LINES = {
+    flow: "checkout",
+    intent: "authorize",
+    amount: "51.00",
+    currency: "EUR",
+    lineItems: [
+      { kind: "debit", name: "Shirt", quantity: "2", unitAmount: "32.00", productCode: "SHIRT" },
+    ],
+    amountBreakdown: { itemTotal: "64.00", shipping: "7.00", discount: "20.00" },
+  }
+
+  const WITHOUT_LINES = { flow: "checkout", intent: "authorize", amount: "51.00", currency: "EUR" }
+
+  async function renderWithLines() {
+    renderPayPal(withLines())
+    await waitFor(() => {
+      expect(pp.renderButtons).toHaveBeenCalled()
+    })
+  }
+
+  async function createOrder(): Promise<unknown> {
+    let id: unknown
+    await act(async () => {
+      id = await pp.options.createOrder()
+    })
+    return id
+  }
+
+  it("sends them to PayPal, with a breakdown that adds up to the session's amount", async () => {
+    await renderWithLines()
+
+    expect(await createOrder()).toBe("EC-1")
+    expect(pp.createPayment).toHaveBeenCalledTimes(1)
+    expect(pp.createPayment).toHaveBeenCalledWith(WITH_LINES)
+  })
+
+  it("pays without them when PayPal will not take them", async () => {
+    pp.createPayment
+      .mockRejectedValueOnce({ code: "PAYPAL_INVALID_PAYMENT_OPTION" })
+      .mockResolvedValueOnce("EC-2")
+    await renderWithLines()
+
+    expect(await createOrder()).toBe("EC-2")
+    expect(pp.createPayment).toHaveBeenNthCalledWith(1, WITH_LINES)
+    expect(pp.createPayment).toHaveBeenNthCalledWith(2, WITHOUT_LINES)
+  })
+
+  it("does not try again when the failure is not about them", async () => {
+    pp.createPayment.mockRejectedValueOnce({ code: "PAYPAL_FLOW_FAILED" })
+    await renderWithLines()
+
+    await expect(pp.options.createOrder()).rejects.toEqual({ code: "PAYPAL_FLOW_FAILED" })
+    expect(pp.createPayment).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not send them when the totals miss the session's amount", async () => {
+    // A cent of shipping the order's total does not have.
+    renderPayPal({ ...withLines(), shipping_amount_cents: 701 })
+    await waitFor(() => {
+      expect(pp.renderButtons).toHaveBeenCalled()
+    })
+
+    await createOrder()
+
+    expect(pp.createPayment).toHaveBeenCalledTimes(1)
+    expect(pp.createPayment).toHaveBeenCalledWith(WITHOUT_LINES)
   })
 })
 
@@ -445,7 +589,7 @@ describe("<PaymentSettingBraintreePayPal> the payment-method lock", () => {
 
     const actions = await click()
 
-    expect(actions.reject).toHaveBeenCalled()
+    expect(actions.answer).toBe(CLOSE_POPUP)
     expect(actions.resolve).not.toHaveBeenCalled()
     expect(authorizeGiftCardsMock).not.toHaveBeenCalled()
   })
