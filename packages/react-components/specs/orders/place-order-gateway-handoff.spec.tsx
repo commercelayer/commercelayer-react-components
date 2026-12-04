@@ -258,6 +258,20 @@ describe("when the gateway does not complete", () => {
       expect.objectContaining({ resource: "orders", meta: { error: "NETWORK_ERROR" } }),
     ])
   })
+
+  it("places nothing and reports nothing while an asynchronous gateway settles the payment", async () => {
+    // The session stays unpaid until the gateway reports back, so `_placeable`
+    // could only refuse for want of coverage. The API places the order then.
+    useFakeGateway({ status: "processing" })
+    renderButton()
+
+    await clickPlace()
+
+    expect(placeOrderMock).not.toHaveBeenCalled()
+    expect(discardPaymentSessionMock).not.toHaveBeenCalled()
+    expect(setOrderErrors).not.toHaveBeenCalledWith([expect.anything()])
+    expect(getOrder).toHaveBeenCalledWith("order-1")
+  })
 })
 
 describe("when the method owns its own button", () => {

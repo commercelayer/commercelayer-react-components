@@ -315,6 +315,16 @@ export function PlaceOrderButtonPaymentSessions(props: Props): JSX.Element {
         return
       }
 
+      if (collected.status === "processing") {
+        // An asynchronous gateway took the payment and settles it later. The
+        // session stays unpaid until it does, so `_placeable` would only refuse
+        // the order for want of coverage: the API places it when the outcome
+        // arrives. The gateway component tells the shopper; the refetch brings
+        // the authorization it is waiting on into the order.
+        await refetch()
+        return
+      }
+
       if (collected.status === "unknown") {
         // The payment may have gone through. Nothing is rolled back and the
         // session is **not** deleted — refunding could take back money for a

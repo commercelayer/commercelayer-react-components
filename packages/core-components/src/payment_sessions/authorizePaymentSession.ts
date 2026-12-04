@@ -57,13 +57,38 @@ export type AuthorizePaymentSessionResult =
  * in the authorization's `response_data`, which is withheld from sales-channel
  * and customer tokens. The status is all there is.
  */
-export async function authorizePaymentSession({
-  accessToken,
-  interceptors,
-  paymentSessionId,
-  attempts = DEFAULT_AUTHORIZATION_ATTEMPTS,
-  intervalMs = DEFAULT_AUTHORIZATION_INTERVAL_MS,
-}: AuthorizePaymentSessionParams): Promise<AuthorizePaymentSessionResult> {
+export async function authorizePaymentSession(
+  params: AuthorizePaymentSessionParams
+): Promise<AuthorizePaymentSessionResult> {
+  // `processing` counts as money taken here, so this never reports it.
+  return (await createAndPollAuthorization(params, "taken")) as AuthorizePaymentSessionResult
+}
+
+/**
+ * `authorizePaymentSession`'s outcomes, plus `processing`: the gateway has
+ * accepted the payment and will report the outcome later, on its own webhook.
+ */
+export type AuthorizationOutcome = AuthorizePaymentSessionResult | { status: "processing" }
+
+/**
+ * Create the authorization and poll it until it leaves `pending`.
+ *
+ * `processing` decides what a `processing` authorization means. `taken` reads
+ * it as money taken, which is right for a charge a card gateway has accepted
+ * but not yet settled. `outcome` reports it as an outcome of its own, for a
+ * gateway that answers asynchronously and leaves the Payment Session `unpaid`
+ * until it reports back: the order cannot be placed until then.
+ */
+export async function createAndPollAuthorization(
+  {
+    accessToken,
+    interceptors,
+    paymentSessionId,
+    attempts = DEFAULT_AUTHORIZATION_ATTEMPTS,
+    intervalMs = DEFAULT_AUTHORIZATION_INTERVAL_MS,
+  }: AuthorizePaymentSessionParams,
+  processing: "taken" | "outcome"
+): Promise<AuthorizationOutcome> {
   const sdk = getSdk({ accessToken, interceptors })
 
   let authorizationId: string
@@ -90,6 +115,9 @@ export async function authorizePaymentSession({
     } catch {
       // A failed read says nothing about the payment. Keep waiting.
       continue
+    }
+    if (status === "processing" && processing === "outcome") {
+      return { status: "processing" }
     }
     if (MONEY_TAKEN_STATUSES.includes(status as (typeof MONEY_TAKEN_STATUSES)[number])) {
       return { status: "authorized" }
