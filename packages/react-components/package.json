@@ -101,5 +101,8 @@
   },
   "peerDependencies": {
     "react": ">=19.0.0"
+  },
+  "varlock": {
+    "loadPath": "../../"
   }
 }

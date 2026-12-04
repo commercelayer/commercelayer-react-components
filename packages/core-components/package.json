@@ -56,5 +56,8 @@
   "dependencies": {
     "@commercelayer/js-auth": "^8.1.0",
     "@commercelayer/sdk": "8.0.4"
+  },
+  "varlock": {
+    "loadPath": "../../"
   }
 }
