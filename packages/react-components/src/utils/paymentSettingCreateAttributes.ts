@@ -4,6 +4,8 @@ import {
   buildGatewayReturnUrl,
   CHECKOUT_COM_RETURN_PARAM,
   CHECKOUT_COM_SETTING_TYPE,
+  EXTERNAL_SETTING_TYPE,
+  isExternalSettingVaultable,
   PAYPAL_SETTING_TYPE,
   readPayPalClientId,
   STRIPE_SETTING_TYPE,
@@ -120,6 +122,10 @@ const BUILDERS: Record<string, Builder> = {
  *   when the session has `vaulting: true`, so the choice has to be made before
  *   the session exists.
  *
+ * - **External:** the merchant's gateway gets `vaulting` with the session and
+ *   decides what to do with it; nothing of ours is on screen to ask. Only for a
+ *   setting with a `token_url`, the one the API stores an instrument for.
+ *
  * Adyen's Drop-in asks on its own, which is why Adyen is not here.
  */
 const CONSENT_BY_APPLICATION: readonly string[] = [
@@ -127,6 +133,7 @@ const CONSENT_BY_APPLICATION: readonly string[] = [
   BRAINTREE_SETTING_TYPE,
   PAYPAL_SETTING_TYPE,
   CHECKOUT_COM_SETTING_TYPE,
+  EXTERNAL_SETTING_TYPE,
 ]
 
 /**
@@ -138,6 +145,14 @@ const CONSENT_BY_APPLICATION: readonly string[] = [
  * typed that email.
  */
 export function offersSaveCard(params: Pick<BuilderParams, "setting" | "accessToken">): boolean {
+  // The API refuses `vaulting: true` on an external setting without a
+  // `token_url`, so offering the choice there would make the session fail.
+  if (
+    params.setting.type === EXTERNAL_SETTING_TYPE &&
+    !isExternalSettingVaultable(params.setting)
+  ) {
+    return false
+  }
   return (
     CONSENT_BY_APPLICATION.includes(params.setting.type) &&
     isAuthenticatedCustomer(params.accessToken)

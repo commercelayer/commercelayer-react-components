@@ -5,6 +5,8 @@ export {
   DEFAULT_BRAINTREE_AUTHORIZATION_ATTEMPTS,
   DEFAULT_BRAINTREE_AUTHORIZATION_INTERVAL_MS,
 } from "./authorizeBraintreePaymentSession"
+export type { AuthorizeExternalPaymentSessionResult } from "./authorizeExternalPaymentSession"
+export { authorizeExternalPaymentSession } from "./authorizeExternalPaymentSession"
 export type { AuthorizeGiftCardSessionsResult } from "./authorizeGiftCardSessions"
 export { authorizeGiftCardSessions } from "./authorizeGiftCardSessions"
 export type { AuthorizePaymentSessionResult } from "./authorizePaymentSession"
@@ -57,6 +59,8 @@ export {
   BRAINTREE_SETTING_TYPE,
   CHECKOUT_COM_RETURN_PARAM,
   CHECKOUT_COM_SETTING_TYPE,
+  EXTERNAL_SETTING_TYPE,
+  externalSettingCallsSessionUrl,
   GIFT_CARD_SETTING_TYPE,
   hasAuthorizationInFlight,
   hasFailedAuthorization,
@@ -66,6 +70,8 @@ export {
   isAdyenSession,
   isBraintreeSession,
   isCheckoutComSession,
+  isExternalSession,
+  isExternalSettingVaultable,
   isGiftCardSession,
   isPayPalSession,
   isStripeSession,
@@ -76,6 +82,7 @@ export {
   readBraintreeClientToken,
   readBraintreeGooglePayMerchantId,
   readCheckoutComPaymentSession,
+  readExternalResponseData,
   readPaymentInstrument,
   readPayPalClientId,
   readPayPalOrderId,

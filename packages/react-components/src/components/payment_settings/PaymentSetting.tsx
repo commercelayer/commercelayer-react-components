@@ -26,6 +26,7 @@ import OrderContext from "#context/OrderContext"
 import PaymentSettingChildrenContext from "#context/PaymentSettingChildrenContext"
 import { useAdyenRedirectResume } from "#hooks/useAdyenRedirectResume"
 import { useCheckoutComRedirectResume } from "#hooks/useCheckoutComRedirectResume"
+import { useExternalRedirectResume } from "#hooks/useExternalRedirectResume"
 import { usePaymentSessionsState } from "#hooks/usePaymentSessionsState"
 import { usePaymentsModel } from "#hooks/usePaymentsModel"
 import { useStripeRedirectResume } from "#hooks/useStripeRedirectResume"
@@ -44,8 +45,6 @@ import {
  * Anything not listed is skipped entirely rather than rendered inert: a radio
  * button for a setting with no implementation behind it does nothing when
  * clicked, which is worse for the shopper than not offering it.
- *
- * The goal is to cover all six.
  */
 const IMPLEMENTED_SETTING_TYPES = [
   "payment_setting_manuals",
@@ -54,6 +53,7 @@ const IMPLEMENTED_SETTING_TYPES = [
   "payment_setting_braintrees",
   "payment_setting_paypals",
   "payment_setting_checkout_coms",
+  "payment_setting_externals",
 ] as const
 
 /**
@@ -364,11 +364,14 @@ export function PaymentSetting({
   // charged card on an unplaced order.
   //
   // All are called unconditionally, as hooks must be, and each does nothing
-  // unless its own gateway's return parameters are in the URL. No two can fire
-  // together: a return carries one gateway's parameters.
+  // unless its own gateway's return parameters are in the URL — or, for an
+  // external gateway, whose return URL is the merchant's to choose, unless this
+  // tab recorded a handoff before leaving. No two can fire together: a return
+  // comes back from one gateway.
   useAdyenRedirectResume()
   useStripeRedirectResume()
   useCheckoutComRedirectResume()
+  useExternalRedirectResume()
 
   // `selectSetting` is declared below the early returns, so the effect reaches
   // it through a ref. The effect runs after the render that assigned it.
