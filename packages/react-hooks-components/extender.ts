@@ -25,7 +25,7 @@ export interface CoreTestInterface {
 
 /**
  * This test is used to run integration tests with the sales channel client.
- * Skipped when the sales channel credentials are not configured in the root `.env`.
+ * Skipped when the sales channel credentials are not configured (see the root `.env.schema`).
  */
 export const coreTest = test
   .extend<CoreTestInterface>({
@@ -53,7 +53,7 @@ export const coreTest = test
 
 /**
  * This test is used to run integration tests with the integration client.
- * Skipped when the integration credentials are not configured in the root `.env`.
+ * Skipped when the integration credentials are not configured (see the root `.env.schema`).
  */
 export const coreIntegrationTest = test
   .extend<CoreTestInterface>({
