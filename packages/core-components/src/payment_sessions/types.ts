@@ -515,3 +515,66 @@ export function readPaymentInstrument(
   if (Object.keys(data).length === 0) return undefined
   return data as PaymentInstrument
 }
+
+/**
+ * The Payment Setting type for a gateway the merchant runs. The API calls the
+ * merchant's own URLs for every step, signed with the setting's shared secret,
+ * and never talks to a payment provider itself.
+ */
+export const EXTERNAL_SETTING_TYPE = "payment_setting_externals"
+
+/** Whether this session belongs to an external Payment Setting. */
+export function isExternalSession(session?: PaymentSession | null): boolean {
+  return session?.payment_setting?.type === EXTERNAL_SETTING_TYPE
+}
+
+/** A URL option of an external setting, or `undefined` when it is unset or empty. */
+function readExternalUrl(
+  setting: PaymentSetting | null | undefined,
+  key: "session_url" | "token_url"
+): string | undefined {
+  const url = (setting as Record<string, unknown> | null | undefined)?.[key]
+  if (typeof url !== "string" || url === "") return undefined
+  return url
+}
+
+/**
+ * Whether the API calls the merchant's gateway when it creates a session for
+ * this external setting.
+ *
+ * With a `session_url`, it sends the gateway the order and stores the answer in
+ * the session's `response_data`. Without one, the session is created with an
+ * empty `response_data` and the gateway hears of the payment only when it is
+ * authorized.
+ */
+export function externalSettingCallsSessionUrl(setting?: PaymentSetting | null): boolean {
+  return readExternalUrl(setting, "session_url") != null
+}
+
+/**
+ * Whether an external setting can store the instrument.
+ *
+ * The API calls it vaultable when it has a `token_url`, and refuses a session
+ * with `vaulting: true` otherwise. Read from the URL because the API exposes no
+ * derived flag.
+ */
+export function isExternalSettingVaultable(setting?: PaymentSetting | null): boolean {
+  return readExternalUrl(setting, "token_url") != null
+}
+
+/**
+ * What the merchant's gateway answered when the session was created: its whole
+ * body, `{ success, data: { … } }`, as the API stored it in `response_data`.
+ *
+ * The gateway decides what `data` holds — a redirect URL, a client secret —
+ * so it is returned untyped. `undefined` when the setting has no `session_url`
+ * (the API stores `{}`), or when a consumer's `fields` allowlist leaves it out.
+ */
+export function readExternalResponseData(
+  session?: PaymentSession | null
+): Record<string, unknown> | undefined {
+  const data = (session as { response_data?: unknown } | null | undefined)?.response_data
+  if (data == null || typeof data !== "object" || Array.isArray(data)) return undefined
+  if (Object.keys(data).length === 0) return undefined
+  return data as Record<string, unknown>
+}

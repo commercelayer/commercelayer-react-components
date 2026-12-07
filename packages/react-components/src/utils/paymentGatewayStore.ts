@@ -43,6 +43,14 @@ export type PaymentGatewaySubmitResult =
    * webhook may yet settle the order. Report it and leave everything alone.
    */
   | { status: "unknown"; code: string }
+  /**
+   * The gateway accepted the payment and will report the outcome later, on its
+   * own webhook. The Payment Session stays unpaid until then, so the order
+   * cannot be placed now: the API places it when the outcome arrives, if the
+   * setting has `auto_place`. Nothing failed, so there is nothing to report or
+   * roll back.
+   */
+  | { status: "processing" }
 
 /**
  * Who will collect the payment for this order.
