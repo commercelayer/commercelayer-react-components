@@ -188,6 +188,35 @@ describe("useStripeRedirectResume", () => {
     expect(stripe.retrievePaymentIntent).not.toHaveBeenCalled()
   })
 
+  it("reports a refusal the API recorded while the shopper was away, without asking Stripe", async () => {
+    // Stripe's webhook beat the shopper back, and the failed authorization took
+    // the session out of the current selection. It is found by its secret.
+    const secret = freshSecret()
+    returnFromStripe(secret)
+    render(<Harness currentOrder={authorizedOrder(secret, "failed")} />)
+
+    await waitFor(() => {
+      expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("failed")
+    })
+    expect(getHandoffSnapshot("order-1").errors[0]).toMatchObject({
+      resource: "orders",
+      meta: { error: "declined" },
+    })
+    expect(stripe.retrievePaymentIntent).not.toHaveBeenCalled()
+  })
+
+  it("ignores a refused session whose secret is not the return's", async () => {
+    const secret = freshSecret()
+    returnFromStripe(secret)
+    render(<Harness currentOrder={authorizedOrder(freshSecret(), "failed")} />)
+
+    await waitFor(() => {
+      expect(window.location.search).not.toContain("payment_intent_client_secret")
+    })
+    expect(stripe.retrievePaymentIntent).not.toHaveBeenCalled()
+    expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
+  })
+
   it("leaves an order the API has already placed alone", async () => {
     const secret = freshSecret()
     returnFromStripe(secret)

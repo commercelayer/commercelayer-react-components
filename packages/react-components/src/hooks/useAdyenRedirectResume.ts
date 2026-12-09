@@ -1,6 +1,6 @@
 import { AdyenCheckout, type CoreConfiguration } from "@adyen/adyen-web/auto"
 import {
-  findCurrentPaymentSession,
+  hasFailedAuthorization,
   hasLiveAuthorization,
   isAdyenSession,
   readAdyenSession,
@@ -10,9 +10,16 @@ import { useContext, useEffect, useRef } from "react"
 import OrderContext from "#context/OrderContext"
 import type { BaseError } from "#typings/errors"
 import { setOutOfBandCollection } from "#utils/paymentGatewayStore"
-import { reportAuthorizedWhileAway } from "#utils/redirectResume"
+import {
+  findReturnedSession,
+  reportAuthorizedWhileAway,
+  reportRefusedWhileAway,
+} from "#utils/redirectResume"
 
-/** Adyen's own return parameters. `sessionId` is read for nothing but cleanup. */
+/**
+ * Adyen's own return parameters. `sessionId` is never resumed from, only used to
+ * find a session the API has already marked refused.
+ */
 const REDIRECT_RESULT_PARAM = "redirectResult"
 const SESSION_ID_PARAM = "sessionId"
 
@@ -61,7 +68,10 @@ const handled = new Set<string>()
  * **Already authorized.** Adyen's webhook can reach the API before the shopper
  * is back, and the API then authorizes the session itself. The details are not
  * submitted then, since that would be a second attempt on a settled payment,
- * and the collection is reported `done` so the order still gets placed.
+ * and the collection is reported `done` so the order still gets placed. The
+ * same holds for a refusal: the session then carries a failed authorization,
+ * which takes it out of the current selection, so it is found by the
+ * `sessionId` Adyen appends and reported `failed`.
  */
 export function useAdyenRedirectResume(): void {
   const { order, getOrder } = useContext(OrderContext)
@@ -74,7 +84,9 @@ export function useAdyenRedirectResume(): void {
   useEffect(() => {
     if (typeof window === "undefined") return
 
-    const redirectResult = new URLSearchParams(window.location.search).get(REDIRECT_RESULT_PARAM)
+    const params = new URLSearchParams(window.location.search)
+    const redirectResult = params.get(REDIRECT_RESULT_PARAM)
+    const adyenSessionId = params.get(SESSION_ID_PARAM)
     if (redirectResult == null || redirectResult === "") return
     if (handled.has(redirectResult)) return
 
@@ -82,7 +94,13 @@ export function useAdyenRedirectResume(): void {
     // the URL — a later render will find it — rather than burning it now.
     if (order?.payment_sessions == null) return
 
-    const session = findAdyenSession(order)
+    const session = findReturnedSession(
+      order,
+      isAdyenSession,
+      adyenSessionId == null || adyenSessionId === ""
+        ? undefined
+        : (candidate) => readAdyenSession(candidate)?.id === adyenSessionId
+    )
 
     // Claimed and cleaned either way: if there is nothing to resume the check
     // must not repeat on every render, and a reload must not revive a value
@@ -90,6 +108,11 @@ export function useAdyenRedirectResume(): void {
     handled.add(redirectResult)
     cleanUrl()
     if (session == null) return
+
+    if (hasFailedAuthorization(session)) {
+      reportRefusedWhileAway(order)
+      return
+    }
 
     if (hasLiveAuthorization(session)) {
       reportAuthorizedWhileAway(order, session)
@@ -178,13 +201,6 @@ async function resumeRedirect({
 interface ResumeTarget {
   clientKey: string
   adyen: { id: string; sessionData: string }
-}
-
-/** The Adyen Payment Session this redirect belongs to, if there is one. */
-function findAdyenSession(order: Order): PaymentSession | undefined {
-  const session = findCurrentPaymentSession({ paymentSessions: order.payment_sessions })
-  if (session == null || !isAdyenSession(session)) return undefined
-  return session
 }
 
 /** What resuming the session needs: its Adyen Session and the Client Key. */

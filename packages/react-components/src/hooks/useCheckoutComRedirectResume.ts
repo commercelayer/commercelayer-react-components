@@ -1,20 +1,28 @@
 import {
   CHECKOUT_COM_RETURN_PARAM,
-  findCurrentPaymentSession,
+  hasFailedAuthorization,
   hasLiveAuthorization,
   isCheckoutComSession,
+  readCheckoutComPaymentSession,
   recordCheckoutComPayment,
 } from "@commercelayer/core-components"
-import type { Order, PaymentSession } from "@commercelayer/sdk"
+import type { PaymentSession } from "@commercelayer/sdk"
 import { useContext, useEffect, useRef } from "react"
 import CommerceLayerContext from "#context/CommerceLayerContext"
 import OrderContext from "#context/OrderContext"
 import type { BaseError } from "#typings/errors"
 import { setOutOfBandCollection } from "#utils/paymentGatewayStore"
-import { reportAuthorizedWhileAway } from "#utils/redirectResume"
+import {
+  findReturnedSession,
+  reportAuthorizedWhileAway,
+  reportRefusedWhileAway,
+} from "#utils/redirectResume"
 
 /** The payment id Checkout.com appends after a payment its web components made. */
 const PAYMENT_ID_PARAM = "cko-payment-id"
+
+/** Checkout.com's id for its payment session, the `id` in the session's `response_data`. */
+const PAYMENT_SESSION_ID_PARAM = "cko-payment-session-id"
 
 /**
  * Everything a return carries, ours and Checkout.com's. All of it is dropped
@@ -24,7 +32,7 @@ const RETURN_PARAMS = [
   CHECKOUT_COM_RETURN_PARAM,
   PAYMENT_ID_PARAM,
   "cko-session-id",
-  "cko-payment-session-id",
+  PAYMENT_SESSION_ID_PARAM,
 ] as const
 
 /**
@@ -56,6 +64,10 @@ const handled = new Set<string>()
  *   shopper is back, and the API then authorizes the session itself. A success
  *   is reported `done` without recording anything, so the order still gets
  *   placed; a failure is left alone, because the session may hold the money.
+ * - **Already refused:** the same race, the other way round. The API has
+ *   recorded the refusal as a failed authorization, which takes the session
+ *   out of the current selection, so it is found by the id Checkout.com
+ *   appends and reported `failed`, with the same message as a failure.
  *
  * A hook in `<PaymentSetting>`, like the other gateways' resumes, because it
  * needs no DOM: inside the payment component it would depend on which step the
@@ -82,6 +94,7 @@ export function useCheckoutComRedirectResume(): void {
     if (order?.payment_sessions == null) return
 
     const paymentId = params.get(PAYMENT_ID_PARAM)
+    const paymentSessionId = params.get(PAYMENT_SESSION_ID_PARAM)
     const key = `${order.id}:${outcome}:${paymentId ?? ""}`
     if (handled.has(key)) return
 
@@ -90,8 +103,19 @@ export function useCheckoutComRedirectResume(): void {
     handled.add(key)
     cleanUrl()
 
-    const session = findCheckoutComSession(order)
+    const session = findReturnedSession(
+      order,
+      isCheckoutComSession,
+      paymentSessionId == null || paymentSessionId === ""
+        ? undefined
+        : (candidate) => readCheckoutComPaymentSession(candidate)?.["id"] === paymentSessionId
+    )
     if (session == null) return
+
+    if (hasFailedAuthorization(session)) {
+      reportRefusedWhileAway(order)
+      return
+    }
 
     if (hasLiveAuthorization(session)) {
       if (outcome === "success") reportAuthorizedWhileAway(order, session)
@@ -175,13 +199,6 @@ async function resumeRedirect({
       // with a second, less useful error.
     }
   }
-}
-
-/** The Checkout.com session this return belongs to, if there is one. */
-function findCheckoutComSession(order: Order): PaymentSession | undefined {
-  const session = findCurrentPaymentSession({ paymentSessions: order.payment_sessions })
-  if (session == null || !isCheckoutComSession(session)) return undefined
-  return session
 }
 
 /**

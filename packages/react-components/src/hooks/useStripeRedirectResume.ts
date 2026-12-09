@@ -1,16 +1,21 @@
 import {
   findCurrentPaymentSession,
+  hasFailedAuthorization,
   hasLiveAuthorization,
   isStripeSession,
   readStripeClientSecret,
 } from "@commercelayer/core-components"
-import type { Order, PaymentSession } from "@commercelayer/sdk"
+import type { Order } from "@commercelayer/sdk"
 import { loadStripe } from "@stripe/stripe-js"
 import { useContext, useEffect, useRef } from "react"
 import OrderContext from "#context/OrderContext"
 import type { BaseError } from "#typings/errors"
 import { setOutOfBandCollection } from "#utils/paymentGatewayStore"
-import { reportAuthorizedWhileAway } from "#utils/redirectResume"
+import {
+  findReturnedSession,
+  reportAuthorizedWhileAway,
+  reportRefusedWhileAway,
+} from "#utils/redirectResume"
 
 /**
  * Stripe's own return parameters. Only the first is read; the others are
@@ -67,7 +72,10 @@ const handled = new Set<string>()
  * **Already authorized.** Stripe's webhook can reach the API before the shopper
  * is back, and the API then authorizes the session itself. The intent is not
  * retrieved then: the API's authorization is the verdict, and the collection is
- * reported `done` so the order still gets placed.
+ * reported `done` so the order still gets placed. The same holds for a refusal:
+ * the session then carries a failed authorization, which takes it out of the
+ * current selection, so it is found by its client secret and reported
+ * `failed`.
  */
 export function useStripeRedirectResume(): void {
   const { order, getOrder } = useContext(OrderContext)
@@ -88,7 +96,11 @@ export function useStripeRedirectResume(): void {
     // later render rather than claiming it now.
     if (order?.payment_sessions == null) return
 
-    const session = findStripeSession(order)
+    const session = findReturnedSession(
+      order,
+      isStripeSession,
+      (candidate) => readStripeClientSecret(candidate) === returned
+    )
     const secret = session == null ? undefined : readStripeClientSecret(session)
 
     // Claimed and cleaned either way: with nothing to resume the check must not
@@ -97,6 +109,11 @@ export function useStripeRedirectResume(): void {
     handled.add(returned)
     cleanUrl()
     if (session == null || secret == null || secret !== returned) return
+
+    if (hasFailedAuthorization(session)) {
+      reportRefusedWhileAway(order)
+      return
+    }
 
     if (hasLiveAuthorization(session)) {
       reportAuthorizedWhileAway(order, session)
@@ -178,13 +195,6 @@ async function resumeRedirect({
       // with a second, less useful error.
     }
   }
-}
-
-/** The Stripe session this return belongs to, if there is one. */
-function findStripeSession(order: Order): PaymentSession | undefined {
-  const session = findCurrentPaymentSession({ paymentSessions: order.payment_sessions })
-  if (session == null || !isStripeSession(session)) return undefined
-  return session
 }
 
 function findPublishableKey(order: Order): string | undefined {

@@ -64,9 +64,14 @@ function Resume(): null {
 }
 
 /** Arrive as if Checkout.com had just sent the shopper back. */
-function returnFromCheckoutCom(outcome: "success" | "failure", paymentId?: string): void {
+function returnFromCheckoutCom(
+  outcome: "success" | "failure",
+  paymentId?: string,
+  paymentSessionId?: string
+): void {
   const query = new URLSearchParams({ paymentReturn: "true", checkout_com_return: outcome })
   if (paymentId != null) query.set("cko-payment-id", paymentId)
+  if (paymentSessionId != null) query.set("cko-payment-session-id", paymentSessionId)
   window.history.replaceState({}, "", `/checkout/order-1?${query.toString()}`)
 }
 
@@ -228,6 +233,67 @@ describe("useCheckoutComRedirectResume", () => {
       expect(window.location.search).toBe("?paymentReturn=true")
     })
     expect(record).not.toHaveBeenCalled()
+    expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
+  })
+
+  /** The fixture's session after the API recorded a refusal on it. */
+  function refusedOrder(overrides: Record<string, unknown> = {}): Partial<Order> {
+    const [session] = order().payment_sessions as unknown as Record<string, unknown>[]
+    return order({
+      status: "pending",
+      payment_sessions: [{ ...session, payment_authorization: { id: "auth-1", status: "failed" } }],
+      ...overrides,
+    })
+  }
+
+  it.each(["failure", "success"] as const)(
+    "reports a refusal the API recorded while the shopper was away (%s)",
+    async (outcome) => {
+      // Checkout.com's webhook beat the shopper back, and the failed authorization
+      // took the session out of the current selection. Before, nothing found it,
+      // and the shopper came back to no method and no message.
+      returnFromCheckoutCom(outcome, freshPaymentId(), "ps_1")
+      render(<Harness currentOrder={refusedOrder()} />)
+
+      await waitFor(() => {
+        expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("failed")
+      })
+      expect(getHandoffSnapshot("order-1").errors[0]).toMatchObject({
+        resource: "orders",
+        message: "The payment was not completed.",
+        meta: { error: "declined" },
+      })
+      expect(record).not.toHaveBeenCalled()
+    }
+  )
+
+  it("ignores a refused session the return does not name", async () => {
+    returnFromCheckoutCom("failure", freshPaymentId(), "ps_someone_else")
+    render(<Harness currentOrder={refusedOrder()} />)
+
+    await waitFor(() => {
+      expect(window.location.search).toBe("?paymentReturn=true")
+    })
+    expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
+  })
+
+  it("ignores a refused session when the return names none", async () => {
+    returnFromCheckoutCom("failure", freshPaymentId())
+    render(<Harness currentOrder={refusedOrder()} />)
+
+    await waitFor(() => {
+      expect(window.location.search).toBe("?paymentReturn=true")
+    })
+    expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
+  })
+
+  it("leaves a refusal on an order the API has already placed alone", async () => {
+    returnFromCheckoutCom("failure", freshPaymentId(), "ps_1")
+    render(<Harness currentOrder={refusedOrder({ status: "placed" })} />)
+
+    await waitFor(() => {
+      expect(window.location.search).toBe("?paymentReturn=true")
+    })
     expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
   })
 

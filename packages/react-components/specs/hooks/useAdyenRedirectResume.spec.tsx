@@ -202,6 +202,48 @@ describe("useAdyenRedirectResume", () => {
     expect(window.location.search).not.toContain("redirectResult")
   })
 
+  it("reports a refusal the API recorded while the shopper was away, without submitting", async () => {
+    // Adyen's webhook beat the shopper back, and the failed authorization took
+    // the session out of the current selection. It is found by the sessionId
+    // Adyen appends, which is never resumed from.
+    visit("?redirectResult=refused-while-away&sessionId=CS-ORDER")
+    renderHook(() => useAdyenRedirectResume(), {
+      wrapper: wrapper(
+        order({
+          status: "pending",
+          payment_sessions: [adyenSession({ payment_authorization: { status: "failed" } })],
+        })
+      ),
+    })
+
+    await waitFor(() => {
+      expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("failed")
+    })
+    expect(getHandoffSnapshot("order-1").errors[0]).toMatchObject({
+      resource: "orders",
+      meta: { error: "declined" },
+    })
+    expect(adyen.captured.options).toBeNull()
+  })
+
+  it("ignores a refused session the sessionId does not name", async () => {
+    visit("?redirectResult=refused-elsewhere&sessionId=CS-SOMEONE-ELSE")
+    renderHook(() => useAdyenRedirectResume(), {
+      wrapper: wrapper(
+        order({
+          status: "pending",
+          payment_sessions: [adyenSession({ payment_authorization: { status: "failed" } })],
+        })
+      ),
+    })
+
+    await waitFor(() => {
+      expect(window.location.search).not.toContain("redirectResult")
+    })
+    expect(adyen.captured.options).toBeNull()
+    expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
+  })
+
   it("leaves an order the API has already placed alone", async () => {
     visit("?redirectResult=already-placed")
     renderHook(() => useAdyenRedirectResume(), {
