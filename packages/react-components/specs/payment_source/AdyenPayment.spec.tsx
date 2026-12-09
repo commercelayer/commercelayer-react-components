@@ -1013,3 +1013,79 @@ describe("AdyenPayment shows the same placeholder as the other gateways", () => 
     expect(screen.queryByTestId("payment-skeleton")).toBeNull()
   })
 })
+
+// The save-card checkbox is read when the place button submits the form. Once Adyen has
+// authorized the payment, the place button submits the form again only to place the order:
+// on this component's own click, and from its effect that retries an authorized order still
+// pending. By then the checkout's checkbox has been remounted unticked: it is passed inline,
+// so `Parent` gets a new component on every render. Reading it again cleared the flag the
+// shopper had set, and the card was never saved to the wallet.
+describe("AdyenPayment save-to-wallet flag", () => {
+  const FLAG = "_save_payment_source_to_customer_wallet"
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    adyen.captured.options = null
+    localStorage.clear()
+  })
+
+  /** Mounts the Drop-in with the checkbox passed inline, as the checkout passes it. */
+  async function mount() {
+    let utils: ReturnType<typeof render> | undefined
+    await act(async () => {
+      utils = render(
+        <Providers>
+          <AdyenPayment
+            clientKey="test_CLIENTKEY"
+            templateCustomerSaveToWallet={(props) => (
+              <input type="checkbox" data-testid="save-card" {...props} />
+            )}
+          />
+        </Providers>
+      )
+    })
+    await flush()
+    // A valid card arms the form, as the Drop-in's `onChange` does.
+    await act(async () => {
+      adyen.captured.options.onChange({ isValid: true, data: {} })
+    })
+    const form = utils?.container.querySelector("form") as HTMLFormElement
+    const checkbox = screen.getByTestId("save-card") as HTMLInputElement
+    /** Submit the form as `<PlaceOrderButton>` does, with the payment source it read. */
+    const submitAs = async (resultCode?: string) => {
+      await act(async () => {
+        // biome-ignore lint/suspicious/noExplicitAny: test cast
+        await (form.onsubmit as any)?.({
+          paymentSource: { ...PAYMENT_SOURCE, payment_response: { resultCode } },
+        })
+      })
+    }
+    return { checkbox, submitAs }
+  }
+
+  it("keeps the choice when the place button submits again for an authorized payment", async () => {
+    const { checkbox, submitAs } = await mount()
+
+    checkbox.checked = true
+    await submitAs(undefined)
+    expect(localStorage.getItem(FLAG)).toBe("true")
+
+    // Remounted unticked by the time Adyen authorizes; the place button submits again.
+    checkbox.checked = false
+    await submitAs("Authorised")
+
+    expect(localStorage.getItem(FLAG)).toBe("true")
+  })
+
+  it("still clears the flag when the shopper unticks the box after a refusal", async () => {
+    // #953: ticked, refused, then unticked must not save the next card.
+    const { checkbox, submitAs } = await mount()
+
+    checkbox.checked = true
+    await submitAs(undefined)
+    checkbox.checked = false
+    await submitAs("Refused")
+
+    expect(localStorage.getItem(FLAG)).toBe("false")
+  })
+})

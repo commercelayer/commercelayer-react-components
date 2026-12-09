@@ -23,6 +23,7 @@ import CustomerContext from "#context/CustomerContext"
 import OrderContext from "#context/OrderContext"
 import PaymentMethodContext from "#context/PaymentMethodContext"
 import { usePlaceOrderStateContext } from "#hooks/usePlaceOrderStateContext"
+import type { PaymentSourceType } from "#reducers/PaymentMethodReducer"
 import { getAdyenShopperLocale } from "#utils/adyenShopperLocale"
 import browserInfo, { cleanUrlBy } from "#utils/browserInfo"
 import { getPublicIP } from "#utils/getPublicIp"
@@ -254,11 +255,29 @@ export function AdyenPayment({
       checkoutRef.current = null
     }
   }, [])
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>): Promise<boolean> => {
+  /**
+   * `placing` is the payment source `<PlaceOrderButton>` read for this attempt.
+   *
+   * Once Adyen has authorized the payment the place button submits this form again, only
+   * to place the order: on this component's own click after the authorization, and from
+   * its own effect that retries an authorized order still pending. The shopper's save-card
+   * choice was read at the submit that took the payment, and by now the checkbox may have
+   * been remounted unticked: an application that passes its template inline gives `Parent`
+   * a new component on every render. Reading it again would clear a choice the shopper
+   * made, so the flag is left alone for a payment that is already authorized.
+   */
+  const handleSubmit = async (
+    e: FormEvent<HTMLFormElement>,
+    placing?: PaymentSourceType
+  ): Promise<boolean> => {
+    const alreadyAuthorized = isAdyenAuthorizedResultCode(
+      // @ts-expect-error no type
+      placing?.payment_response?.resultCode
+    )
     const saveToWalletCheckbox =
       // @ts-expect-error no type
       e?.elements?.save_payment_source_to_customer_wallet
-    if (saveToWalletCheckbox)
+    if (saveToWalletCheckbox && !alreadyAuthorized)
       setCustomerOrderParam(
         "_save_payment_source_to_customer_wallet",
         String(Boolean(saveToWalletCheckbox.checked))
@@ -289,8 +308,11 @@ export function AdyenPayment({
   const handleChange = async (state: OnChangeData): Promise<void> => {
     if (state.isValid) {
       if (ref.current) {
-        ref.current.onsubmit = async () => {
-          return await handleSubmit(ref.current as unknown as FormEvent<HTMLFormElement>)
+        ref.current.onsubmit = async (args?: unknown) => {
+          return await handleSubmit(
+            ref.current as unknown as FormEvent<HTMLFormElement>,
+            (args as { paymentSource?: PaymentSourceType } | undefined)?.paymentSource
+          )
         }
         setPaymentMethodErrors([])
         // NOTE: do not touch `placeOrderButtonRef.current.disabled` here. Setting
@@ -878,8 +900,11 @@ export function AdyenPayment({
                  * to manage the submission via Adyen Drop-in and the place order button remains disabled
                  */
                 if (id.search("paypal") === -1 && id.search("giftcard") === -1) {
-                  ref.current.onsubmit = async () => {
-                    return await handleSubmit(ref.current as unknown as FormEvent<HTMLFormElement>)
+                  ref.current.onsubmit = async (args?: unknown) => {
+                    return await handleSubmit(
+                      ref.current as unknown as FormEvent<HTMLFormElement>,
+                      (args as { paymentSource?: PaymentSourceType } | undefined)?.paymentSource
+                    )
                   }
                 } else {
                   ref.current.onsubmit = null
@@ -889,8 +914,11 @@ export function AdyenPayment({
             }
             if (isValid) {
               if (ref.current) {
-                ref.current.onsubmit = async () => {
-                  return await handleSubmit(ref.current as unknown as FormEvent<HTMLFormElement>)
+                ref.current.onsubmit = async (args?: unknown) => {
+                  return await handleSubmit(
+                    ref.current as unknown as FormEvent<HTMLFormElement>,
+                    (args as { paymentSource?: PaymentSourceType } | undefined)?.paymentSource
+                  )
                 }
                 setPaymentMethodErrors([])
                 // NOTE: see `handleChange` — enabling the button imperatively
