@@ -66,8 +66,8 @@ importers:
         specifier: ^8.1.0
         version: 8.1.0
       '@commercelayer/sdk':
-        specifier: 8.0.4
-        version: 8.0.4
+        specifier: 8.0.5
+        version: 8.0.5
     devDependencies:
       '@vitest/coverage-v8':
         specifier: ^4.1.12
@@ -167,8 +167,8 @@ importers:
         specifier: workspace:*
         version: link:../react-hooks-components
       '@commercelayer/sdk':
-        specifier: 8.0.4
-        version: 8.0.4
+        specifier: 8.0.5
+        version: 8.0.5
       '@paypal/paypal-js':
         specifier: ^11.2.2
         version: 11.3.0
@@ -289,8 +289,8 @@ importers:
         specifier: ^8.1.0
         version: 8.1.0
       '@commercelayer/sdk':
-        specifier: 8.0.4
-        version: 8.0.4
+        specifier: 8.0.5
+        version: 8.0.5
       '@rolldown/plugin-babel':
         specifier: ^0.2.3
         version: 0.2.3(@babel/core@8.1.0)(@babel/runtime@7.29.13)(rolldown@1.2.3)(vite@8.3.7(@types/node@26.6.6)(esbuild@0.28.2)(yaml@2.9.0))
@@ -620,8 +620,8 @@ packages:
     resolution: {integrity: sha512-qGdC9JnxLdris2ux/HFRL+yl4uZlXGN0cdclZnU5OeLkCydqrZx/ld4zR4xqyhznq/QSfnXcTN6YOeXe7eIHFA==}
     engines: {node: '>=18', pnpm: '>=7'}
 
-  '@commercelayer/sdk@8.0.4':
-    resolution: {integrity: sha512-a4B/pLEU6oe2PhFK6oHfy0jwbjoj5BX88RGqtvquToKAovrGSCAuQcxD0wKoN+7B5JgcqzyKn9SRsUERl1nrmA==}
+  '@commercelayer/sdk@8.0.5':
+    resolution: {integrity: sha512-GzexU5cdIeCPMEikT6Mo6Hs3ol77jBdUQIZVT2cYpaikpoS83e3H/y1OsYFua2hm0qlVtEJrDLPkVwww4voxqQ==}
     engines: {node: '>=20'}
 
   '@csstools/color-helpers@6.1.0':
@@ -3857,7 +3857,7 @@ snapshots:
       '@commercelayer/js-auth': 7.4.2
       merge-anything: 5.1.7
 
-  '@commercelayer/sdk@8.0.4': {}
+  '@commercelayer/sdk@8.0.5': {}
 
   '@csstools/color-helpers@6.1.0': {}
 
