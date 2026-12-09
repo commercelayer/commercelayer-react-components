@@ -27,7 +27,7 @@ import { getAdyenShopperLocale } from "#utils/adyenShopperLocale"
 import browserInfo, { cleanUrlBy } from "#utils/browserInfo"
 import { getPublicIP } from "#utils/getPublicIp"
 import { hasSubscriptions } from "#utils/hasSubscriptions"
-import { setCustomerOrderParam } from "#utils/localStorage"
+import { saveToWalletOnChange, setCustomerOrderParam } from "#utils/localStorage"
 import { isAdyenAuthorizedResultCode } from "#utils/paymentAuthorization"
 import type { PaymentSourceProps } from "./PaymentSource"
 
@@ -258,11 +258,8 @@ export function AdyenPayment({
     const saveToWalletCheckbox =
       // @ts-expect-error no type
       e?.elements?.save_payment_source_to_customer_wallet
-    if (saveToWalletCheckbox)
-      setCustomerOrderParam(
-        "_save_payment_source_to_customer_wallet",
-        String(Boolean(saveToWalletCheckbox.checked))
-      )
+    if (saveToWalletCheckbox?.checked)
+      setCustomerOrderParam("_save_payment_source_to_customer_wallet", "true")
     if (dropinRef.current) {
       // `Dropin.submit()` throws synchronously when it has no `activePaymentMethod` — e.g.
       // the shopper has not picked a method, or the Drop-in was re-rendered and lost the
@@ -952,6 +949,7 @@ export function AdyenPayment({
   return (
     <form
       ref={ref}
+      onChange={saveToWalletOnChange}
       onSubmit={(e) => {
         handleSubmit(e)
       }}

@@ -15,7 +15,7 @@ import PaymentMethodContext from "#context/PaymentMethodContext"
 import useCommerceLayer from "#hooks/useCommerceLayer"
 import { usePlaceOrderStateContext } from "#hooks/usePlaceOrderStateContext"
 import type { PaymentMethodConfig } from "#reducers/PaymentMethodReducer"
-import { setCustomerOrderParam } from "#utils/localStorage"
+import { saveToWalletOnChange, setCustomerOrderParam } from "#utils/localStorage"
 import type { PaymentSourceProps } from "./PaymentSource"
 import { StripeExpressPayment } from "./StripeExpressPayment"
 
@@ -108,11 +108,8 @@ function StripePaymentForm({
     const saveToWalletCheckbox =
       // @ts-expect-error no type
       event?.elements?.save_payment_source_to_customer_wallet
-    if (saveToWalletCheckbox)
-      setCustomerOrderParam(
-        "_save_payment_source_to_customer_wallet",
-        String(Boolean(saveToWalletCheckbox.checked))
-      )
+    if (saveToWalletCheckbox?.checked)
+      setCustomerOrderParam("_save_payment_source_to_customer_wallet", "true")
     if (elements != null) {
       const billingInfo = order?.billing_address
       const email = order?.customer_email ?? ""
@@ -214,7 +211,7 @@ function StripePaymentForm({
   }
 
   return (
-    <form ref={ref}>
+    <form ref={ref} onChange={saveToWalletOnChange}>
       {/* <CardElement options={{ ...defaultOptions, ...options }} /> */}
       <PaymentElement
         id="payment-element"
