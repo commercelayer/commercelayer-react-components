@@ -171,7 +171,7 @@ describe("the button as the pay button", () => {
   })
 
   it("gives the gateway a longer placeability budget than a local job", async () => {
-    // The wait is a webhook round trip through a third party, not a Sidekiq hop.
+    // The wait is a webhook round trip through a third party, not one background job.
     useFakeGateway({ status: "completed" })
     renderButton()
 

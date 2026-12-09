@@ -497,9 +497,8 @@ export interface PaymentInstrument {
 /**
  * Read the payment instrument out of a Payment Session.
  *
- * The API fills it once the payment is authorized (`fill_payment_instrument!`,
- * called from `PaymentAuthorization`), or from a stored wallet when one is
- * attached, and defaults the column to `{}` until then. So an empty object, as
+ * The API fills it once the payment is authorized, or from a stored wallet
+ * when one is attached, and serves `{}` until then. So an empty object, as
  * much as a missing one, means "nothing known yet" and reads as `undefined` —
  * which is also what a consumer whose `fields` allowlist omits it gets.
  */
