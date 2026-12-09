@@ -11,6 +11,7 @@ import CommerceLayerContext from "#context/CommerceLayerContext"
 import OrderContext from "#context/OrderContext"
 import type { BaseError } from "#typings/errors"
 import { setOutOfBandCollection } from "#utils/paymentGatewayStore"
+import { reportAuthorizedWhileAway } from "#utils/redirectResume"
 
 /** The payment id Checkout.com appends after a payment its web components made. */
 const PAYMENT_ID_PARAM = "cko-payment-id"
@@ -51,6 +52,10 @@ const handled = new Set<string>()
  *   there, by the API, and not by which URL the shopper landed on.
  * - **Failure:** reported `failed`, and nothing is recorded. A declined payment
  *   written into the session would only produce a failed authorization.
+ * - **Already authorized:** the gateway's webhook can reach the API before the
+ *   shopper is back, and the API then authorizes the session itself. A success
+ *   is reported `done` without recording anything, so the order still gets
+ *   placed; a failure is left alone, because the session may hold the money.
  *
  * A hook in `<PaymentSetting>`, like the other gateways' resumes, because it
  * needs no DOM: inside the payment component it would depend on which step the
@@ -85,8 +90,13 @@ export function useCheckoutComRedirectResume(): void {
     handled.add(key)
     cleanUrl()
 
-    const session = findCheckoutComSessionToResume(order)
+    const session = findCheckoutComSession(order)
     if (session == null) return
+
+    if (hasLiveAuthorization(session)) {
+      if (outcome === "success") reportAuthorizedWhileAway(order, session)
+      return
+    }
 
     if (outcome === "failure") {
       setOutOfBandCollection(order.id, "failed", [
@@ -167,16 +177,10 @@ async function resumeRedirect({
   }
 }
 
-/**
- * The Checkout.com session this return belongs to, if there is one to finish.
- *
- * One already carrying a live authorization is skipped: the payment has been
- * picked up, and reporting the return again would start a second place.
- */
-function findCheckoutComSessionToResume(order: Order): PaymentSession | undefined {
+/** The Checkout.com session this return belongs to, if there is one. */
+function findCheckoutComSession(order: Order): PaymentSession | undefined {
   const session = findCurrentPaymentSession({ paymentSessions: order.payment_sessions })
   if (session == null || !isCheckoutComSession(session)) return undefined
-  if (hasLiveAuthorization(session)) return undefined
   return session
 }
 

@@ -177,21 +177,49 @@ describe("useAdyenRedirectResume", () => {
     })
   })
 
-  it("skips a session whose payment has already been picked up", async () => {
+  it("places a return the API authorized while the shopper was away, without submitting again", async () => {
+    // Adyen's webhook beat the shopper back, and the API authorized the session
+    // itself. Submitting the details again would be a second attempt on a
+    // settled payment; the order still has to be placed, and before nothing
+    // reported it.
     visit("?redirectResult=already-authorized")
     renderHook(() => useAdyenRedirectResume(), {
       wrapper: wrapper(
         order({
-          payment_sessions: [adyenSession({ payment_authorization: { status: "succeeded" } })],
+          status: "pending",
+          payment_sessions: [
+            adyenSession({ status: "authorized", payment_authorization: { status: "succeeded" } }),
+          ],
         })
       ),
     })
 
+    await waitFor(() => {
+      expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("done")
+    })
     expect(adyen.captured.options).toBeNull()
     // Still claimed and cleaned, so the check does not repeat every render.
+    expect(window.location.search).not.toContain("redirectResult")
+  })
+
+  it("leaves an order the API has already placed alone", async () => {
+    visit("?redirectResult=already-placed")
+    renderHook(() => useAdyenRedirectResume(), {
+      wrapper: wrapper(
+        order({
+          status: "placed",
+          payment_sessions: [
+            adyenSession({ status: "authorized", payment_authorization: { status: "succeeded" } }),
+          ],
+        })
+      ),
+    })
+
     await waitFor(() => {
       expect(window.location.search).not.toContain("redirectResult")
     })
+    expect(adyen.captured.options).toBeNull()
+    expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
   })
 
   it("skips a session with no Adyen Session to resume", async () => {

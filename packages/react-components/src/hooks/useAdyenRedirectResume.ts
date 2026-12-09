@@ -5,11 +5,12 @@ import {
   isAdyenSession,
   readAdyenSession,
 } from "@commercelayer/core-components"
-import type { Order } from "@commercelayer/sdk"
+import type { Order, PaymentSession } from "@commercelayer/sdk"
 import { useContext, useEffect, useRef } from "react"
 import OrderContext from "#context/OrderContext"
 import type { BaseError } from "#typings/errors"
 import { setOutOfBandCollection } from "#utils/paymentGatewayStore"
+import { reportAuthorizedWhileAway } from "#utils/redirectResume"
 
 /** Adyen's own return parameters. `sessionId` is read for nothing but cleanup. */
 const REDIRECT_RESULT_PARAM = "redirectResult"
@@ -56,6 +57,11 @@ const handled = new Set<string>()
  * recovering from a refusal is
  * `<PaymentSettingAdyenPayment>`'s, which owns the Payment Session's
  * replacement. Neither belongs in a detection hook.
+ *
+ * **Already authorized.** Adyen's webhook can reach the API before the shopper
+ * is back, and the API then authorizes the session itself. The details are not
+ * submitted then, since that would be a second attempt on a settled payment,
+ * and the collection is reported `done` so the order still gets placed.
  */
 export function useAdyenRedirectResume(): void {
   const { order, getOrder } = useContext(OrderContext)
@@ -76,13 +82,21 @@ export function useAdyenRedirectResume(): void {
     // the URL — a later render will find it — rather than burning it now.
     if (order?.payment_sessions == null) return
 
-    const target = findAdyenSessionToResume(order)
+    const session = findAdyenSession(order)
 
     // Claimed and cleaned either way: if there is nothing to resume the check
     // must not repeat on every render, and a reload must not revive a value
     // Adyen will refuse a second time.
     handled.add(redirectResult)
     cleanUrl()
+    if (session == null) return
+
+    if (hasLiveAuthorization(session)) {
+      reportAuthorizedWhileAway(order, session)
+      return
+    }
+
+    const target = resumeTarget(order, session)
     if (target == null) return
 
     void resumeRedirect({
@@ -166,18 +180,15 @@ interface ResumeTarget {
   adyen: { id: string; sessionData: string }
 }
 
-/**
- * The Adyen Payment Session this redirect belongs to, if there is one to finish.
- *
- * A session that already carries a live authorization is skipped: the payment
- * has been picked up, and re-submitting the details would be a second attempt
- * on a settled payment.
- */
-function findAdyenSessionToResume(order: Order): ResumeTarget | undefined {
+/** The Adyen Payment Session this redirect belongs to, if there is one. */
+function findAdyenSession(order: Order): PaymentSession | undefined {
   const session = findCurrentPaymentSession({ paymentSessions: order.payment_sessions })
   if (session == null || !isAdyenSession(session)) return undefined
-  if (hasLiveAuthorization(session)) return undefined
+  return session
+}
 
+/** What resuming the session needs: its Adyen Session and the Client Key. */
+function resumeTarget(order: Order, session: PaymentSession): ResumeTarget | undefined {
   const adyen = readAdyenSession(session)
   if (adyen == null) return undefined
 

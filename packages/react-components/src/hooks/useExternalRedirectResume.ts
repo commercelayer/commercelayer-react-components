@@ -12,6 +12,7 @@ import {
   warnIfNotAutoPlaced,
 } from "#utils/externalPayment"
 import { setCollecting, setOutOfBandCollection } from "#utils/paymentGatewayStore"
+import { reportAuthorizedWhileAway } from "#utils/redirectResume"
 import type { GiftCardReconciliation } from "#utils/walletGiftCards"
 
 /**
@@ -36,8 +37,11 @@ export function resetExternalRedirectResume(): void {
  * off (`markExternalHandoff`), and this reads it back on the next load.
  *
  * The session is authorized only while it is still `unpaid` with no live
- * authorization: one already authorized was finished by an earlier load, and
- * authorizing it again would ask the gateway for the money twice. The
+ * authorization: authorizing it again would ask the gateway for the money
+ * twice. One already authorized was authorized by the API, from the gateway's
+ * webhook, while the shopper was on the way back; the collection is then
+ * reported `done` so the order still gets placed, unless the authorization is
+ * still `processing`, which the API settles and places on its own. The
  * gateway's `authorization_url` is what checks that the shopper really paid,
  * so a shopper who came back without paying gets a refused authorization, and
  * the place button clears the burnt session for them to pick again.
@@ -81,6 +85,10 @@ export function useExternalRedirectResume(): void {
     handled.add(key)
     clearExternalHandoff(order.id)
 
+    if (session != null && isExternalSession(session) && hasLiveAuthorization(session)) {
+      reportAuthorizedWhileAway(order, session)
+      return
+    }
     if (!isResumable(order, session)) return
 
     const { accessToken: token, interceptors: requestInterceptors } = latestRef.current

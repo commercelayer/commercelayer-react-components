@@ -152,29 +152,64 @@ describe("useStripeRedirectResume", () => {
     expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
   })
 
-  it("leaves a session that already holds an authorization alone", async () => {
-    // The payment has been picked up. Reporting the return again would start a
-    // second place.
+  /** The session as the API left it once it had authorized it itself. */
+  function authorizedOrder(
+    secret: string,
+    authorizationStatus: string,
+    overrides: Record<string, unknown> = {}
+  ): Partial<Order> {
+    return order(secret, {
+      status: "pending",
+      payment_sessions: [
+        {
+          id: "session-stripe",
+          status: authorizationStatus === "succeeded" ? "authorized" : "unpaid",
+          created_at: "2026-09-09T10:00:00Z",
+          payment_setting: SETTING,
+          response_data: { client_secret: secret },
+          payment_authorization: { status: authorizationStatus },
+        },
+      ],
+      ...overrides,
+    })
+  }
+
+  it("places a return the API authorized while the shopper was away, without asking Stripe", async () => {
+    // Stripe's webhook beat the shopper back, and the API authorized the
+    // session itself. Its authorization is the verdict; the order still has to
+    // be placed, and before nothing reported it.
     const secret = freshSecret()
     returnFromStripe(secret)
-    render(
-      <Harness
-        currentOrder={order(secret, {
-          payment_sessions: [
-            {
-              id: "session-stripe",
-              status: "authorized",
-              created_at: "2026-09-09T10:00:00Z",
-              payment_setting: SETTING,
-              response_data: { client_secret: secret },
-              payment_authorization: { status: "succeeded" },
-            },
-          ],
-        })}
-      />
-    )
+    render(<Harness currentOrder={authorizedOrder(secret, "succeeded")} />)
 
+    await waitFor(() => {
+      expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("done")
+    })
     expect(stripe.retrievePaymentIntent).not.toHaveBeenCalled()
+  })
+
+  it("leaves an order the API has already placed alone", async () => {
+    const secret = freshSecret()
+    returnFromStripe(secret)
+    render(<Harness currentOrder={authorizedOrder(secret, "succeeded", { status: "placed" })} />)
+
+    await waitFor(() => {
+      expect(window.location.search).not.toContain("payment_intent_client_secret")
+    })
+    expect(stripe.retrievePaymentIntent).not.toHaveBeenCalled()
+    expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
+  })
+
+  it("leaves a processing authorization to the API", async () => {
+    const secret = freshSecret()
+    returnFromStripe(secret)
+    render(<Harness currentOrder={authorizedOrder(secret, "processing")} />)
+
+    await waitFor(() => {
+      expect(window.location.search).not.toContain("payment_intent_client_secret")
+    })
+    expect(stripe.retrievePaymentIntent).not.toHaveBeenCalled()
+    expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
   })
 
   it("reports one return once, however many trees are mounted", async () => {

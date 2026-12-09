@@ -160,20 +160,69 @@ describe("useCheckoutComRedirectResume", () => {
     })
   })
 
-  it("leaves a session that already carries a live authorization alone", async () => {
-    // The payment was picked up already; reporting it again would start a
-    // second place.
-    returnFromCheckoutCom("success", freshPaymentId())
+  /** The fixture's session, as the API left it once it had authorized it. */
+  function authorizedOrder(
+    authorizationStatus: string,
+    overrides: Record<string, unknown> = {}
+  ): Partial<Order> {
     const [session] = order().payment_sessions as unknown as Record<string, unknown>[]
-    render(
-      <Harness
-        currentOrder={order({
-          payment_sessions: [
-            { ...session, payment_authorization: { id: "auth-1", status: "succeeded" } },
-          ],
-        })}
-      />
-    )
+    return order({
+      status: "pending",
+      payment_sessions: [
+        {
+          ...session,
+          status: authorizationStatus === "succeeded" ? "authorized" : "unpaid",
+          payment_authorization: { id: "auth-1", status: authorizationStatus },
+        },
+      ],
+      ...overrides,
+    })
+  }
+
+  it.each(["succeeded", "pending"])(
+    "places a return the API authorized while the shopper was away (%s)",
+    async (authorizationStatus) => {
+      // Checkout.com's webhook beat the shopper back, and the API authorized the
+      // session itself. Recording the payment again is pointless, but the order
+      // still has to be placed: before, nothing reported it and the order stayed
+      // unplaced.
+      returnFromCheckoutCom("success", freshPaymentId())
+      render(<Harness currentOrder={authorizedOrder(authorizationStatus)} />)
+
+      await waitFor(() => {
+        expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("done")
+      })
+      expect(record).not.toHaveBeenCalled()
+      expect(window.location.search).toBe("?paymentReturn=true")
+    }
+  )
+
+  it("leaves a failure alone when the session already carries an authorization", async () => {
+    // Reporting it as failed would have the place button discard a session
+    // that may hold the money.
+    returnFromCheckoutCom("failure", freshPaymentId())
+    render(<Harness currentOrder={authorizedOrder("succeeded")} />)
+
+    await waitFor(() => {
+      expect(window.location.search).toBe("?paymentReturn=true")
+    })
+    expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
+  })
+
+  it("leaves an order the API has already placed alone", async () => {
+    returnFromCheckoutCom("success", freshPaymentId())
+    render(<Harness currentOrder={authorizedOrder("succeeded", { status: "placed" })} />)
+
+    await waitFor(() => {
+      expect(window.location.search).toBe("?paymentReturn=true")
+    })
+    expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
+  })
+
+  it("leaves a processing authorization to the API", async () => {
+    // An asynchronous payment, which the API places on its own once settled.
+    returnFromCheckoutCom("success", freshPaymentId())
+    render(<Harness currentOrder={authorizedOrder("processing")} />)
 
     await waitFor(() => {
       expect(window.location.search).toBe("?paymentReturn=true")

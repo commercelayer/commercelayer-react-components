@@ -4,12 +4,13 @@ import {
   isStripeSession,
   readStripeClientSecret,
 } from "@commercelayer/core-components"
-import type { Order } from "@commercelayer/sdk"
+import type { Order, PaymentSession } from "@commercelayer/sdk"
 import { loadStripe } from "@stripe/stripe-js"
 import { useContext, useEffect, useRef } from "react"
 import OrderContext from "#context/OrderContext"
 import type { BaseError } from "#typings/errors"
 import { setOutOfBandCollection } from "#utils/paymentGatewayStore"
+import { reportAuthorizedWhileAway } from "#utils/redirectResume"
 
 /**
  * Stripe's own return parameters. Only the first is read; the others are
@@ -62,6 +63,11 @@ const handled = new Set<string>()
  * It reports through the Payment Gateway Handoff as an **Out-of-Band
  * Collection** and does nothing else. Placing is `<PlaceOrderButton>`'s, which
  * watches for `collectedOutOfBand: "done"`.
+ *
+ * **Already authorized.** Stripe's webhook can reach the API before the shopper
+ * is back, and the API then authorizes the session itself. The intent is not
+ * retrieved then: the API's authorization is the verdict, and the collection is
+ * reported `done` so the order still gets placed.
  */
 export function useStripeRedirectResume(): void {
   const { order, getOrder } = useContext(OrderContext)
@@ -82,14 +88,20 @@ export function useStripeRedirectResume(): void {
     // later render rather than claiming it now.
     if (order?.payment_sessions == null) return
 
-    const secret = findStripeSecretToResume(order)
+    const session = findStripeSession(order)
+    const secret = session == null ? undefined : readStripeClientSecret(session)
 
     // Claimed and cleaned either way: with nothing to resume the check must not
     // repeat on every render, and a reload must not report a finished return a
     // second time.
     handled.add(returned)
     cleanUrl()
-    if (secret == null || secret !== returned) return
+    if (session == null || secret == null || secret !== returned) return
+
+    if (hasLiveAuthorization(session)) {
+      reportAuthorizedWhileAway(order, session)
+      return
+    }
 
     void resumeRedirect({
       orderId: order.id,
@@ -168,18 +180,11 @@ async function resumeRedirect({
   }
 }
 
-/**
- * The secret of the Stripe session this return belongs to, if there is one to
- * finish.
- *
- * A session already carrying a live authorization is skipped: the payment has
- * been picked up, and reporting the return again would start a second place.
- */
-function findStripeSecretToResume(order: Order): string | undefined {
+/** The Stripe session this return belongs to, if there is one. */
+function findStripeSession(order: Order): PaymentSession | undefined {
   const session = findCurrentPaymentSession({ paymentSessions: order.payment_sessions })
   if (session == null || !isStripeSession(session)) return undefined
-  if (hasLiveAuthorization(session)) return undefined
-  return readStripeClientSecret(session)
+  return session
 }
 
 function findPublishableKey(order: Order): string | undefined {

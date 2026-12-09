@@ -602,12 +602,38 @@ describe("<PaymentSettingExternalPayment> back from a redirect", () => {
     expect(readExternalHandoff("order-1")).toBeUndefined()
   })
 
-  it("does not authorize a session an earlier load already authorized", async () => {
+  it.each(["succeeded", "pending"])(
+    "places a session the API authorized while the shopper was away (%s)",
+    async (authorizationStatus) => {
+      // The gateway's webhook beat the shopper back, and the API authorized the
+      // session itself. Authorizing again would ask the gateway for the money
+      // twice; the order still has to be placed, and before nothing reported it.
+      markExternalHandoff("order-1", "session-ext")
+      renderCheckout({
+        currentOrder: order({
+          payment_sessions: [
+            externalSession({
+              status: authorizationStatus === "succeeded" ? "authorized" : "unpaid",
+              payment_authorization: { id: "auth-1", status: authorizationStatus },
+            }),
+          ],
+        }),
+      })
+
+      await waitFor(() => {
+        expect(mocks.placeOrder).toHaveBeenCalledTimes(1)
+      })
+      expect(mocks.authorizeExternal).not.toHaveBeenCalled()
+      expect(readExternalHandoff("order-1")).toBeUndefined()
+    }
+  )
+
+  it("leaves a processing authorization for the API to settle and place", async () => {
     markExternalHandoff("order-1", "session-ext")
     renderCheckout({
       currentOrder: order({
         payment_sessions: [
-          externalSession({ payment_authorization: { id: "auth-1", status: "pending" } }),
+          externalSession({ payment_authorization: { id: "auth-1", status: "processing" } }),
         ],
       }),
     })
@@ -615,6 +641,7 @@ describe("<PaymentSettingExternalPayment> back from a redirect", () => {
     await act(async () => {})
 
     expect(mocks.authorizeExternal).not.toHaveBeenCalled()
+    expect(mocks.placeOrder).not.toHaveBeenCalled()
   })
 
   it("leaves an order the API already placed alone", async () => {
