@@ -28,9 +28,8 @@ import {
  * `requires_capture` and not only `succeeded`, because Commerce Layer creates
  * the intent with `capture_method: 'manual'` unless the setting captures
  * automatically — so a successful authorization lands there and never reaches
- * `succeeded` until something captures it. `core-api` agrees:
- * `Payment::Session::Stripe::ACTION_STATES[:succeed][:authorization]` is
- * `%w(requires_capture succeeded)`.
+ * `succeeded` until something captures it. The API agrees: it succeeds a Stripe
+ * authorization on either `requires_capture` or `succeeded`.
  *
  * `processing` is included for the reason `Pending` is on the Adyen path: Stripe
  * has accepted and is waiting, the authorization settles on a webhook, and

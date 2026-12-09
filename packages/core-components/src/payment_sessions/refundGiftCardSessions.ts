@@ -61,10 +61,9 @@ export interface RefundGiftCardSessionsResult {
  *
  * **The API grants exactly this and nothing more.** A sales-channel token may
  * create a `PaymentRefund` only for a session whose `payment_type` is
- * `GIFT_CARD`, and only while the order is in `pending` — `draft` is excluded
- * (`app/abilities/base_abilities/sales_channel_ability.rb`). A failed checkout
- * is precisely that situation, which is presumably why the grant is shaped this
- * way. Nothing else is refundable from a storefront.
+ * `GIFT_CARD`, and only while the order is in `pending` — `draft` is excluded.
+ * A failed checkout is precisely that situation, which is presumably why the
+ * grant is shaped this way. Nothing else is refundable from a storefront.
  *
  * **Why it polls, twice over.** `payment_capture` is a required relationship on
  * a refund, and the capture is produced by the same background job that succeeds

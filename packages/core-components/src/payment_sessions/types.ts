@@ -4,19 +4,19 @@ import type { Order, PaymentSession, PaymentSetting } from "@commercelayer/sdk"
  * Status values for the `payment_sessions` payment model.
  *
  * The SDK types every one of these as a bare `string`, so these unions are
- * transcribed by hand from the AASM state machines in `core-api`. Each is
- * widened with `(string & {})` so an unknown value stays assignable: the
- * server can add a state without breaking consumers, and every branch that
- * decides on a status is required to have a `default`.
+ * transcribed by hand from the API's state machines. Each is widened with
+ * `(string & {})` so an unknown value stays assignable: the server can add a
+ * state without breaking consumers, and every branch that decides on a status
+ * is required to have a `default`.
  *
- * **Re-check these against `core-api` whenever the SDK is upgraded.**
+ * **Re-check these against the API whenever the SDK is upgraded.**
  */
 
 /** Any value the API may send, while still autocompleting the known ones. */
 type Widen<T extends string> = T | (string & {})
 
 /**
- * `app/models/payment_session.rb:21-28` — initial state is `unpaid`.
+ * Initial state is `unpaid`.
  * Note there are no per-state timestamp columns on payment sessions, unlike
  * transactions, so `status` is the only way to read a session's state.
  */
@@ -32,8 +32,8 @@ export type KnownPaymentSessionStatus =
 export type PaymentSessionStatus = Widen<KnownPaymentSessionStatus>
 
 /**
- * The subset of session states that count toward the order's paid amount.
- * `app/models/payment_session.rb:15` (`PAYMENT_TAKEN_STATES`).
+ * The subset of session states that count toward the order's paid amount,
+ * as the API itself counts them.
  */
 export const PAYMENT_TAKEN_SESSION_STATUSES = [
   "authorized",
@@ -44,7 +44,7 @@ export const PAYMENT_TAKEN_SESSION_STATUSES = [
 /**
  * Session states in which the money is no longer with the merchant.
  *
- * `app/models/payment_session.rb:55-63` — the `refund` event goes to
+ * A refund moves the session to
  * `partially_refunded` while a balance is left and to `refunded` once it is
  * zero. `voided` is here for completeness; for gift cards it is unreachable,
  * because that client hard-codes auto-capture and a void then fails by
@@ -72,9 +72,8 @@ export function hasReturnedMoney(session: PaymentSession): boolean {
 }
 
 /**
- * `app/models/payment_transaction.rb:22-31` — initial state is `pending`.
- * Shared by all four STI subclasses: payment authorizations, captures, voids
- * and refunds run the same machine.
+ * Initial state is `pending`. Shared by all four kinds of transaction:
+ * payment authorizations, captures, voids and refunds run the same machine.
  */
 export type KnownPaymentTransactionStatus =
   | "pending"
@@ -220,8 +219,7 @@ export function hasAuthorizationInFlight(session: PaymentSession): boolean {
  * True when the session's authorization reached a state it cannot leave.
  *
  * Note the API exposes no reason for it: a Payment Authorization carries only
- * `status`, the balances and the gateway's raw `response_data`
- * (`config/attributes/payment_authorization.yml` in `core-api`). So this
+ * `status`, the balances and the gateway's raw `response_data`. So this
  * answers *whether* waiting is pointless, never *why* the payment failed —
  * the message still has to come from the API's own refusal.
  */
@@ -293,8 +291,8 @@ export function isStripeSession(session?: PaymentSession | null): boolean {
  * The PaymentIntent client secret Stripe Elements is built from.
  *
  * `response_data` is the PaymentIntent as Commerce Layer received it, so the
- * secret is there under its own name — `Payment::Session::Stripe#create` stores
- * `intent.to_hash`. Only the secret is read: everything else about the intent
+ * secret is there under its own name: the whole intent is stored as Stripe
+ * returned it. Only the secret is read: everything else about the intent
  * belongs to Stripe's SDK, which fetches it itself from the secret.
  *
  * Returns `undefined` when it is absent or empty, for the same reasons as the
@@ -387,9 +385,8 @@ export function isBraintreeSession(session?: PaymentSession | null): boolean {
  * Commerce Layer asks Braintree's GraphQL API for one when the session is
  * created (`createClientToken`, scoped to the setting's merchant account and to
  * no customer) and stores it in `response_data` under Braintree's own camelCase
- * name — `Payment::Session::Braintree#create_client_token` in `core-api`. It is
- * per session, which is why a Braintree form cannot exist before its session
- * does.
+ * name. It is per session, which is why a Braintree form cannot exist before
+ * its session does.
  *
  * Returns `undefined` when it is absent or empty, for the same reasons as the
  * Adyen and Stripe readers: a consumer whose `fields` allowlist omits
@@ -467,15 +464,14 @@ export function readPayPalOrderId(session?: PaymentSession | null): string | und
 /**
  * What the shopper paid with, as the API describes it.
  *
- * `payment_instrument` is one shape for every gateway: each
- * `Payment::Instrument::*` class in `core-api` maps its gateway's own response
- * onto these keys (`app/models/payment/instrument/`), so a Visa reads the same
- * whether Stripe, Adyen or Checkout.com took it. Card instruments fill the
+ * `payment_instrument` is one shape for every gateway: the API maps each
+ * gateway's own response onto these keys, so a Visa reads the same whether
+ * Stripe, Adyen or Checkout.com took it. Card instruments fill the
  * `card_*` keys, account-based ones (PayPal, SEPA, an external gateway's
  * wallet) the `account_*` keys; any key may be absent.
  *
  * Transcribed by hand because the SDK does not type it on `PaymentSession`.
- * **Re-check against `core-api` whenever the SDK is upgraded.**
+ * **Re-check against the API whenever the SDK is upgraded.**
  */
 export interface PaymentInstrument {
   /** e.g. `card`, a wallet such as `apple_pay`, or the issuer's name on Adyen. */

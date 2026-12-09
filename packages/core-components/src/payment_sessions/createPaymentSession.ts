@@ -18,9 +18,8 @@ interface CreatePaymentSessionParams extends Pick<RequestConfig, "accessToken" |
    *
    * Only ever sent on the `POST`, never patched afterwards: for Adyen the
    * gateway session is built from it here, and `PATCH { _refresh: true }` is a
-   * no-op (`Payment::Session::Adyen` inherits the base's empty `refresh`), so a
-   * session created without the right `client_data` cannot be corrected — only
-   * replaced. Note the API forwards exactly one key of it to Adyen `/sessions`,
+   * no-op on an Adyen session, so a session created without the right
+   * `client_data` cannot be corrected — only replaced. Note the API forwards exactly one key of it to Adyen `/sessions`,
    * `return_url`; everything else is dropped there.
    */
   clientData?: Record<string, unknown>
