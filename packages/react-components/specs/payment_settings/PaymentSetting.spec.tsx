@@ -536,10 +536,10 @@ describe("<PaymentSetting> loader", () => {
 /**
  * Switching setting clears what the shopper switched away from.
  *
- * The rule is `2026-08-20-gift-cards-as-payment-sessions.md`'s reformulation —
- * sessions that took no money are deleted, everything else is abandoned — which
- * the selection path had never implemented. Left undone, an order accumulated a
- * session per setting the shopper had ever tried.
+ * The rule: a session that took no money is deleted, everything else is
+ * abandoned, because the API refuses to delete a session that has transactions
+ * on it. The selection path had never implemented it. Left undone, an order
+ * accumulated a session per setting the shopper had ever tried.
  */
 describe("<PaymentSetting> clearing the superseded session", () => {
   const ADYEN = { id: "ps-adyen", type: "payment_setting_adyens", name: "Adyen" }

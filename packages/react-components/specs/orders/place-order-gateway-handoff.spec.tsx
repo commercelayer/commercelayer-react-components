@@ -135,7 +135,9 @@ describe("the button as the pay button", () => {
   })
 
   it("charges the gift cards before the card, and refetches in between", async () => {
-    // The charge order the gift card ADR established. Refetching matters: the
+    // Gift cards are charged before the gateway takes any money: aborting on a
+    // failed gift card is simple, while settling a partially-paid order is a
+    // flow the library does not implement. Refetching matters: the
     // place sequence skips already-authorized sessions by reading the order it
     // is handed, so a stale copy would take the money twice.
     const submit = useFakeGateway({ status: "completed" })
