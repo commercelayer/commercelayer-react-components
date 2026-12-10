@@ -73,13 +73,17 @@ export function AddressField(props: Props): JSX.Element {
   const { address } = useContext(AddressChildrenContext)
   const text = name && address ? address?.[name] : ""
   const { deleteCustomerAddress } = useContext(CustomerContext)
-  const handleClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {
+  const handleClick = (e: React.SyntheticEvent<HTMLAnchorElement>): void => {
     e.stopPropagation()
     e.preventDefault()
     if (type === "delete" && deleteCustomerAddress && address?.reference) {
       deleteCustomerAddress({ customerAddressId: address?.reference })
     }
     address && onClick?.(address)
+  }
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLAnchorElement>): void => {
+    if (e.key !== "Enter" && e.key !== " ") return
+    handleClick(e)
   }
   const parentProps = {
     address,
@@ -92,10 +96,17 @@ export function AddressField(props: Props): JSX.Element {
       {text}
     </p>
   ) : (
-    // biome-ignore lint/a11y/noStaticElementInteractions: anchor used as action trigger per existing API
-    // biome-ignore lint/a11y/useValidAnchor: href intentionally omitted for action-only anchor
-    // biome-ignore lint/a11y/useKeyWithClickEvents: action-only anchor, keyboard handling out of scope for this component's public API
-    <a data-testid={`address-field-${name ?? ""}`} {...p} onClick={handleClick}>
+    // Stays an <a> so existing `a` styles keep matching; role and tabIndex make it a reachable button.
+    // biome-ignore lint/a11y/useSemanticElements: see above, a <button> would break consumer CSS
+    <a
+      data-testid={`address-field-${name ?? ""}`}
+      role="button"
+      tabIndex={0}
+      {...p}
+      // biome-ignore lint/a11y/useValidAnchor: action-only anchor kept for styling compatibility
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
+    >
       {label}
     </a>
   )
