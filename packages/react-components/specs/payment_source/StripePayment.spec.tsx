@@ -4,7 +4,7 @@
 // When <PaymentGateway> recreated the source — a cart change leaves it `mismatched_amounts` —
 // the form stayed bound to the old intent, and the pay button confirmed that one, for the
 // old amount. The authorization then failed with AMOUNTS_MISMATCH after the shopper had paid.
-import { act, render, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, waitFor } from "@testing-library/react"
 import { StripePayment } from "#components/payment_source/StripePayment"
 import OrderContext, { defaultOrderContext } from "#context/OrderContext"
 import PaymentMethodContext, { defaultPaymentMethodContext } from "#context/PaymentMethodContext"
@@ -59,7 +59,7 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-function tree(clientSecret: string) {
+function tree(clientSecret: string, withSaveToWallet = false) {
   return (
     <OrderContext.Provider
       value={{
@@ -72,7 +72,14 @@ function tree(clientSecret: string) {
         // biome-ignore lint/suspicious/noExplicitAny: test cast
         value={{ ...defaultPaymentMethodContext, setPaymentRef } as any}
       >
-        <StripePayment publishableKey="pk_test" clientSecret={clientSecret} show />
+        <StripePayment
+          publishableKey="pk_test"
+          clientSecret={clientSecret}
+          show
+          templateCustomerSaveToWallet={
+            withSaveToWallet ? ({ name }) => <input type="checkbox" name={name} /> : undefined
+          }
+        />
       </PaymentMethodContext.Provider>
     </OrderContext.Provider>
   )
@@ -118,20 +125,29 @@ describe("StripePayment", () => {
 
   // Issue #953: ticking "save card", having the payment refused, then unticking left "true"
   // in localStorage, and the next card was saved to the wallet against the shopper's choice.
-  it("clears the save-to-wallet flag when the checkbox is unticked", async () => {
-    localStorage.setItem("_save_payment_source_to_customer_wallet", "true")
-    render(tree("pi_old_secret_a"))
+  it("clears the save-to-wallet flag when the shopper unticks the checkbox", async () => {
+    render(tree("pi_old_secret_a", true))
     await waitFor(() => expect(registeredForm()).toBeDefined())
-    const checkbox = document.createElement("input")
-    checkbox.type = "checkbox"
-    checkbox.name = "save_payment_source_to_customer_wallet"
-    registeredForm().appendChild(checkbox)
+    const checkbox = registeredForm().querySelector("input[type=checkbox]") as HTMLInputElement
+
+    fireEvent.click(checkbox)
+    expect(localStorage.getItem("_save_payment_source_to_customer_wallet")).toBe("true")
+    fireEvent.click(checkbox)
+    expect(localStorage.getItem("_save_payment_source_to_customer_wallet")).toBe("false")
+  })
+
+  // A place can submit the form twice, and the host's checkbox can remount unticked in between
+  // (mfe-checkout's Adyen wallet spec): the second submit must not undo the shopper's "true".
+  it("keeps the save-to-wallet flag when a submit sees the checkbox unticked", async () => {
+    localStorage.setItem("_save_payment_source_to_customer_wallet", "true")
+    render(tree("pi_old_secret_a", true))
+    await waitFor(() => expect(registeredForm()).toBeDefined())
 
     await act(async () => {
       await registeredForm().onsubmit()
     })
 
-    expect(localStorage.getItem("_save_payment_source_to_customer_wallet")).toBe("false")
+    expect(localStorage.getItem("_save_payment_source_to_customer_wallet")).toBe("true")
   })
 
   it("keeps the same Elements group while the client secret does not change", async () => {

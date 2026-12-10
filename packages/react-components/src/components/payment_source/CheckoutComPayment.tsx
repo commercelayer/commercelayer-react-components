@@ -7,7 +7,7 @@ import { usePlaceOrderStateContext } from "#hooks/usePlaceOrderStateContext"
 import type { PaymentMethodConfig } from "#reducers/PaymentMethodReducer"
 import useExternalScript from "#utils/hooks/useExternalScript"
 import { jwt } from "#utils/jwt"
-import { setCustomerOrderParam } from "#utils/localStorage"
+import { saveToWalletOnChange, setCustomerOrderParam } from "#utils/localStorage"
 import type { PaymentSourceProps } from "./PaymentSource"
 
 const scriptUrl = "https://checkout-web-components.checkout.com/index.js"
@@ -222,11 +222,8 @@ export function CheckoutComPayment({ publicKey, options, ...p }: Props): JSX.Ele
                     const saveToWalletCheckbox =
                       // @ts-expect-error no type
                       element?.save_payment_source_to_customer_wallet
-                    if (saveToWalletCheckbox)
-                      setCustomerOrderParam(
-                        "_save_payment_source_to_customer_wallet",
-                        String(Boolean(saveToWalletCheckbox.checked))
-                      )
+                    if (saveToWalletCheckbox?.checked)
+                      setCustomerOrderParam("_save_payment_source_to_customer_wallet", "true")
                     const { data } = await component.tokenize()
                     const token = data?.token
                     const paymentSource = await setPaymentSourceRef.current?.({
@@ -299,7 +296,7 @@ export function CheckoutComPayment({ publicKey, options, ...p }: Props): JSX.Ele
     // Flow mid-typing; they are read through refs above instead.
   }, [loaded, order?.payment_source?.id, accessToken, order?.language_code])
   return loaded && show ? (
-    <form ref={ref}>
+    <form ref={ref} onChange={saveToWalletOnChange}>
       <div className={containerClassName} {...divProps}>
         <div id="flow-container" />
       </div>
