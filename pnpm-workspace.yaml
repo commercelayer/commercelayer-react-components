@@ -78,3 +78,6 @@ overrides:
   brace-expansion@>=4.0.0 <5.0.12: ^5.0.12
   source-map-js@>=1.0.0 <1.2.2: ^1.2.2
   undici@>=8.0.0 <8.12.2: ^8.12.2
+  # security fixes — Dependabot, 2026-12-10 (storybook dev deps; 0.9 drops glob/minimatch)
+  ws@>=8.0.0 <8.23.0: ^8.23.0
+  '@joshwooding/vite-plugin-react-docgen-typescript@<0.9.1': ^0.9.1
