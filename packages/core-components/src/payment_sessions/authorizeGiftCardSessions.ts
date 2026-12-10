@@ -1,6 +1,7 @@
 import type { Order } from "@commercelayer/sdk"
 import { getSdk } from "#sdk"
 import type { RequestConfig } from "#types"
+import { isAlreadyAuthorizedError } from "./apiErrors"
 import { derivePaymentSessionsState } from "./derivePaymentSessionsState"
 import { mapPlaceabilityErrors } from "./mapPlaceabilityErrors"
 import { hasLiveAuthorization, type PlaceabilityError } from "./types"
@@ -87,6 +88,10 @@ export async function authorizeGiftCardSessions({
       })
       authorizedSessionIds.push(session.id)
     } catch (error) {
+      // Charged already, by an earlier attempt this copy of the order predates.
+      // Left out of `authorizedSessionIds`: this call did not take that money,
+      // so it is not this call's to refund.
+      if (isAlreadyAuthorizedError(error)) continue
       const errors = mapPlaceabilityErrors(error)
       // Not a refusal we can read, so not something the caller can report as
       // one. Let it out rather than flatten it into an empty error list.

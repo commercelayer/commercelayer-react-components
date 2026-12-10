@@ -238,10 +238,12 @@ export function PlaceOrderButtonPaymentSessions(props: Props): JSX.Element {
    * gift cards to `placeOrderWithPaymentSessions` — which runs afterwards —
    * would charge them second.
    *
-   * The order is refetched in between because that sequence skips a session
-   * that already carries a live authorization by reading the order it was
-   * *handed*: passing the pre-authorization copy on would authorize the same
-   * cards again and take the money twice.
+   * The order is refetched after the gift cards and again after the gateway
+   * collects, because that sequence skips a session that already carries a live
+   * authorization by reading the order it was *handed*. A pre-authorization
+   * copy would have it authorize the same session a second time, a request the
+   * API refuses once the first has succeeded and one that risks taking the
+   * money twice while the first is still in flight.
    */
   const collectAndPlace = async (): Promise<void> => {
     if (order == null || accessToken == null) return
@@ -334,6 +336,12 @@ export function PlaceOrderButtonPaymentSessions(props: Props): JSX.Element {
         await refetch()
         return
       }
+
+      // Collected, and possibly authorized already: the Braintree component
+      // authorizes the session itself, and Adyen's webhook can authorize it
+      // before the Drop-in answers. The copy in hand predates both, and the
+      // sequence reads it to decide what still needs authorizing.
+      working = (await getOrder(order.id)) ?? working
     }
 
     await placeCollected(working)

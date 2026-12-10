@@ -153,6 +153,33 @@ describe("the button as the pay button", () => {
     expect(refetchCall).toBeLessThan(submitCall)
   })
 
+  it("hands the place sequence the order as it is once the gateway has collected", async () => {
+    // The Braintree component authorizes the session itself, and Adyen's
+    // webhook can authorize it before the Drop-in answers. The copy from before
+    // the payment shows the session unpaid, so the sequence would authorize it a
+    // second time.
+    const submit = useFakeGateway({ status: "completed" })
+    const collected = orderWithCard({
+      payment_sessions: [
+        {
+          id: "session-adyen",
+          status: "paid",
+          payment_setting: ADYEN,
+          payment_authorization: { status: "succeeded" },
+        },
+      ] as never,
+    })
+    getOrder.mockResolvedValue(collected)
+    renderButton()
+
+    await clickPlace()
+
+    const submitCall = submit.mock.invocationCallOrder[0] as number
+    const refetchCall = getOrder.mock.invocationCallOrder[0] as number
+    expect(submitCall).toBeLessThan(refetchCall)
+    expect(placeOrderMock.mock.calls[0]?.[0].order).toBe(collected)
+  })
+
   it("stops before the card when a gift card is refused", async () => {
     const submit = useFakeGateway({ status: "completed" })
     authorizeGiftCardsMock.mockResolvedValue({

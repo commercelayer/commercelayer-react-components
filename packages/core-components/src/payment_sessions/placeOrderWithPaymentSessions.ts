@@ -1,6 +1,7 @@
 import type { Order, PaymentSession } from "@commercelayer/sdk"
 import { getSdk } from "#sdk"
 import type { RequestConfig } from "#types"
+import { isAlreadyAuthorizedError } from "./apiErrors"
 import { derivePaymentSessionsState } from "./derivePaymentSessionsState"
 import { mapPlaceabilityErrors } from "./mapPlaceabilityErrors"
 import {
@@ -178,6 +179,11 @@ export async function placeOrderWithPaymentSessions({
         payment_session: sdk.payment_sessions.relationship(session.id),
       })
     } catch (error) {
+      // Someone got there first: the gateway component, the gateway's webhook,
+      // an earlier click. The session is paid, so on to the placeability check,
+      // which waits for the order to read as covered like after any other
+      // authorization.
+      if (isAlreadyAuthorizedError(error)) continue
       // Stop at the first failure. Carrying on would charge more cards for an
       // order that is not going to be placed.
       const errors = mapPlaceabilityErrors(error)

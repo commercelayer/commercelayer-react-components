@@ -23,6 +23,22 @@ export function extractApiErrors(error: unknown): ApiErrorObject[] {
 }
 
 /**
+ * Whether the API refused a new Payment Authorization because its session already has a
+ * `succeeded` one.
+ *
+ * The API makes this check before it calls the gateway, so the refused request charged nothing,
+ * and the session is paid: whoever authorized it first took the money. That can be the gateway
+ * component, which authorizes Braintree cards itself, or the gateway's webhook, which can reach
+ * the API before the browser does (Adyen authorizes the session from its `AUTHORISATION`
+ * notification), or an earlier click. So this is an authorized session, never a refusal:
+ * reporting it shows a payment error on a paid order, and discarding the session would throw the
+ * payment away.
+ */
+export function isAlreadyAuthorizedError(error: unknown): boolean {
+  return extractApiErrors(error).some((apiError) => apiError.meta?.error === "already_authorized")
+}
+
+/**
  * `/data/attributes/payment_action` → `payment_action`.
  * `/data` (a base error, not tied to an attribute) → `base`.
  */

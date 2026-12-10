@@ -167,6 +167,29 @@ describe("authorizeGiftCardSessions", () => {
     expect(result.errors[0]?.message).toBe("Gift card balance is insufficient.")
   })
 
+  // An earlier attempt charged it, after the copy of the order in hand was
+  // read. That money is not this call's to refund, so the id stays out.
+  it("carries on past a card the API says is already charged, without claiming it", async () => {
+    const { create } = stubSdk()
+    create.mockRejectedValueOnce({
+      errors: [
+        {
+          code: "VALIDATION_ERROR",
+          detail: "payment_session - already has a succeeded authorization",
+          meta: { error: "already_authorized" },
+        },
+      ],
+    })
+
+    const result = await authorizeGiftCardSessions({
+      accessToken: ACCESS_TOKEN,
+      order: order([giftCard("gc-1", { amount_cents: 500 }), giftCard("gc-2")]),
+    })
+
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(result).toEqual({ authorizedSessionIds: ["gc-2"], errors: [] })
+  })
+
   it("rethrows an error it cannot read as a refusal", async () => {
     const { create } = stubSdk()
     create.mockRejectedValueOnce(new Error("socket hang up"))

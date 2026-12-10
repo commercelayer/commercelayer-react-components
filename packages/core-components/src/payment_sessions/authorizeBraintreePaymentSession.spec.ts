@@ -161,6 +161,27 @@ describe("authorizeBraintreePaymentSession", () => {
     expect(retrieve).not.toHaveBeenCalled()
   })
 
+  // A double click, or a retry after a timeout whose first authorization went
+  // through. Reading it as refused would have the caller discard a paid session.
+  it("reports a session the API says is already authorized as authorized", async () => {
+    const { retrieve } = stubSdk({
+      create: vi.fn().mockRejectedValue(
+        Object.assign(new Error(""), {
+          errors: [
+            {
+              code: "VALIDATION_ERROR",
+              detail: "payment_session - already has a succeeded authorization",
+              meta: { error: "already_authorized" },
+            },
+          ],
+        })
+      ),
+    })
+
+    await expect(authorize()).resolves.toEqual({ status: "authorized" })
+    expect(retrieve).not.toHaveBeenCalled()
+  })
+
   // No error body means the request may have arrived, and the job runs whether
   // or not its answer reached us.
   it("reports a transport failure on the authorization as unknown", async () => {

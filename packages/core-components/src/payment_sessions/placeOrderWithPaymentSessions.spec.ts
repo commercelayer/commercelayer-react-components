@@ -35,6 +35,23 @@ function order(sessions: PaymentSession[], status: Order["status"] = "pending"):
   } as Order
 }
 
+/**
+ * The 422 a new authorization gets when its session already has a succeeded
+ * one: the gateway component or the gateway's webhook got there first.
+ */
+function alreadyAuthorized() {
+  return {
+    errors: [
+      {
+        code: "VALIDATION_ERROR",
+        detail: "payment_session - already has a succeeded authorization",
+        source: { pointer: "/data/relationships/payment_session" },
+        meta: { error: "already_authorized" },
+      },
+    ],
+  }
+}
+
 /** A 422 from the `_placeable` trigger, as the API shapes it. */
 function refusal(detail = "The payment doesn't cover the order.") {
   return {
@@ -277,6 +294,21 @@ describe("placeOrderWithPaymentSessions", () => {
       expect(result.errors[0]?.message).toBe("Gift card is empty.")
     })
 
+    // The copy of the order in hand can predate an earlier attempt's charge.
+    it("carries on past a gift card the API says is already authorized", async () => {
+      const sdk = stubSdk()
+      sdk.createAuthorization.mockRejectedValueOnce(alreadyAuthorized())
+
+      const result = await placeOrderWithPaymentSessions({
+        accessToken: ACCESS_TOKEN,
+        order: order([session({ id: "method", amount_cents: 6100 }), giftCard("gift-a")]),
+        ...NO_WAIT,
+      })
+
+      expect(authorizedIds(sdk)).toEqual(["gift-a", "method"])
+      expect(result).toMatchObject({ placed: true, errors: [], timedOut: false })
+    })
+
     it("skips gift cards that are already authorized", async () => {
       const sdk = stubSdk()
 
@@ -328,6 +360,24 @@ describe("placeOrderWithPaymentSessions", () => {
         expect(sdk.createAuthorization).not.toHaveBeenCalled()
       }
     )
+
+    // The Braintree component authorizes the session itself, and Adyen's
+    // webhook can authorize it before the browser asks: the session is paid,
+    // so this is a place, not a payment error.
+    it("places the order when the API says the session is already authorized", async () => {
+      const sdk = stubSdk()
+      sdk.createAuthorization.mockRejectedValueOnce(alreadyAuthorized())
+
+      const result = await placeOrderWithPaymentSessions({
+        accessToken: ACCESS_TOKEN,
+        order: order([session()]),
+        ...NO_WAIT,
+      })
+
+      expect(sdk._placeable).toHaveBeenCalledWith(ORDER_ID)
+      expect(sdk._place).toHaveBeenCalledWith(ORDER_ID)
+      expect(result).toMatchObject({ placed: true, errors: [], timedOut: false })
+    })
 
     it("authorizes nothing for an order with no sessions", async () => {
       const sdk = stubSdk()

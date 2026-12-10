@@ -1,6 +1,6 @@
 import { getSdk } from "#sdk"
 import type { RequestConfig } from "#types"
-import { extractApiErrors } from "./apiErrors"
+import { extractApiErrors, isAlreadyAuthorizedError } from "./apiErrors"
 import { TERMINAL_FAILURE_TRANSACTION_STATUSES } from "./types"
 
 /** Polls of the authorization before its outcome is reported as unknown. */
@@ -98,8 +98,12 @@ export async function createAndPollAuthorization(
     })
     authorizationId = created.id
   } catch (error) {
-    // The API refused the authorization outright — an expired session, one
-    // already authorized — so it was never created and nothing was charged.
+    // Refused because the session is already paid — a double click, or a retry
+    // after a timeout whose first authorization did go through. Reporting that
+    // as `refused` would have the caller discard a paid session.
+    if (isAlreadyAuthorizedError(error)) return { status: "authorized" }
+    // The API refused the authorization outright — an expired session, for
+    // one — so it was never created and nothing was charged.
     // Anything without an API error body is a transport failure, and then the
     // authorization may well exist: the job would run whether or not the
     // response reached us.
