@@ -7,7 +7,7 @@ import Parent from "#components/utils/Parent"
 import OrderContext from "#context/OrderContext"
 import PaymentMethodContext from "#context/PaymentMethodContext"
 import { isEmpty } from "#utils/isEmpty"
-import { setCustomerOrderParam } from "#utils/localStorage"
+import { saveToWalletOnChange, setCustomerOrderParam } from "#utils/localStorage"
 import promisify from "#utils/promisify"
 import type { PaymentSourceProps } from "./PaymentSource"
 
@@ -147,11 +147,8 @@ export function BraintreePayment({
     const saveToWalletCheckbox =
       // @ts-expect-error no type
       event?.elements?.save_payment_source_to_customer_wallet
-    if (saveToWalletCheckbox)
-      setCustomerOrderParam(
-        "_save_payment_source_to_customer_wallet",
-        String(Boolean(saveToWalletCheckbox.checked))
-      )
+    if (saveToWalletCheckbox?.checked)
+      setCustomerOrderParam("_save_payment_source_to_customer_wallet", "true")
     if (hostedFieldsInstance) {
       try {
         const payload = await promisify(hostedFieldsInstance).then((payload) => payload)
@@ -322,6 +319,7 @@ export function BraintreePayment({
       <form
         ref={ref}
         id="braintree-form"
+        onChange={saveToWalletOnChange}
         onSubmit={handleSubmitForm as any}
         className={containerClassName}
       >
