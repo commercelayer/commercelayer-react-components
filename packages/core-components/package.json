@@ -1,6 +1,6 @@
 {
   "name": "@commercelayer/core-components",
-  "version": "5.0.16",
+  "version": "5.1.0",
   "description": "Commerce Layer Core",
   "type": "module",
   "main": "./dist/index.js",
