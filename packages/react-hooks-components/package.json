@@ -49,7 +49,7 @@
   "license": "MIT",
   "devDependencies": {
     "@babel/core": "^8.1.0",
-    "@commercelayer/sdk": "8.0.4",
+    "@commercelayer/sdk": "8.0.5",
     "@rolldown/plugin-babel": "^0.2.3",
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.0",
