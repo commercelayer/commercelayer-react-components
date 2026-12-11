@@ -57,7 +57,13 @@ export type AdyenEnvironment =
  * empty accordion panel, because `showPayButton: false` deletes its component
  * outright rather than hiding a button.
  */
-export type AdyenPaymentMethod = "card" | "paypal" | "google_pay" | "apple_pay" | "klarna"
+export type AdyenPaymentMethod =
+  | "card"
+  | "paypal"
+  | "google_pay"
+  | "apple_pay"
+  | "klarna"
+  | "affirm"
 
 /**
  * Our names to Adyen's, for `allowPaymentMethods`.
@@ -74,17 +80,40 @@ const ADYEN_TX_VARIANTS: Record<AdyenPaymentMethod, readonly string[]> = {
   google_pay: ["googlepay"],
   apple_pay: ["applepay"],
   klarna: ["klarna", "klarna_account", "klarna_paynow"],
+  affirm: ["affirm"],
 }
+
+/**
+ * Affirm's form, every fieldset hidden.
+ *
+ * Affirm needs the shopper's name, email, phone and both addresses, and its
+ * component is a form that asks for them — empty, since `adyen-web` prefills
+ * nothing from an Adyen Session. Commerce Layer already sends all of them in
+ * that session, built from the order, so the form would only make the shopper
+ * type their details a second time and let them disagree with the order.
+ *
+ * A hidden fieldset is left out of the component's validity and out of its
+ * data, so the form is always valid and submits nothing but the method's type,
+ * and Adyen pays with what the session carries. The fieldsets left out here
+ * (company details, bank account) are hidden by default.
+ */
+const AFFIRM_CONFIGURATION = {
+  visibility: {
+    personalDetails: "hidden",
+    billingAddress: "hidden",
+    deliveryAddress: "hidden",
+  },
+} as const
 
 /**
  * What a consumer gets without asking — every method but Apple Pay.
  *
  * Apple Pay is the one exception to "offer everything that has been built", and
  * for a property no other method has: being offered is not evidence it can
- * work. Cards, PayPal, Google Pay and Klarna either work or filter themselves
- * out — `isReadyToPay()`, funding eligibility, `isAvailable()`, and for Klarna
- * Adyen itself, which lists it in the session only for a market and currency
- * the merchant account has it enabled for. Apple Pay's
+ * work. Cards, PayPal, Google Pay, Klarna and Affirm either work or filter
+ * themselves out — `isReadyToPay()`, funding eligibility, `isAvailable()`, and
+ * for Klarna and Affirm Adyen itself, which lists them in the session only for a
+ * market and currency the merchant account has them enabled for. Apple Pay's
  * availability check only asks whether the browser and device can pay at all;
  * whether *this domain* is registered for Apple Pay on the merchant account is
  * settled later, at merchant validation, after the shopper has tapped. On an
@@ -94,7 +123,7 @@ const ADYEN_TX_VARIANTS: Record<AdyenPaymentMethod, readonly string[]> = {
  * plus a `.well-known` file served publicly — and nothing here can detect it.
  * So it is opt-in: a consumer asks for `"apple_pay"` once they have done it.
  */
-const ALL_METHODS: AdyenPaymentMethod[] = ["card", "paypal", "google_pay", "klarna"]
+const ALL_METHODS: AdyenPaymentMethod[] = ["card", "paypal", "google_pay", "klarna", "affirm"]
 
 /**
  * Methods whose own control performs the payment — a **Gateway-Owned Button**.
@@ -217,8 +246,8 @@ interface Props {
   locale?: string
   /**
    * Which of the designed methods to offer. Defaults to every one whose being
-   * offered is evidence it can work — today cards, PayPal, Google Pay and
-   * Klarna.
+   * offered is evidence it can work — today cards, PayPal, Google Pay, Klarna
+   * and Affirm.
    *
    * Narrowing, mostly: a merchant who does not want PayPal can turn it off
    * without waiting for a release, and cannot turn on a method nobody has
@@ -276,6 +305,12 @@ interface Props {
  * as a 3DS redirect does. That rests on `useKlarnaWidget` staying at its
  * default `false`: the widget variant renders Klarna inline with its own pay
  * button, which would be the Gateway-Owned Button case instead.
+ *
+ * **Affirm takes Klarna's route**, once its form is out of the way. Its
+ * component asks for the shopper's details and addresses, which the Adyen
+ * Session already carries, so every fieldset is configured hidden: what is
+ * left has no fields, is always valid, and its `submit` leaves for Affirm's
+ * page. Unlike Klarna it does report a change, once, when it first opens.
  *
  * Renders `null` unless its setting is selected, so it can be dropped inside
  * `<PaymentSetting>` alongside other settings' components.
@@ -373,6 +408,7 @@ export function PaymentSettingAdyenPayment(props: Props): JSX.Element | null {
   const offersPayPal = allowedMethods.includes("paypal")
   const offersGooglePay = allowedMethods.includes("google_pay")
   const offersApplePay = allowedMethods.includes("apple_pay")
+  const offersAffirm = allowedMethods.includes("affirm")
 
   const ownsItsButton = activeMethod != null && OWNS_ITS_BUTTON.has(activeMethod)
   const activeMethodRef = useRef<string | undefined>(undefined)
@@ -572,9 +608,10 @@ export function PaymentSettingAdyenPayment(props: Props): JSX.Element | null {
               setCollectionReady(orderId, isValid)
             }
           },
-          ...(offersPayPal || offersGooglePay || offersApplePay
+          ...(offersPayPal || offersGooglePay || offersApplePay || offersAffirm
             ? {
                 paymentMethodsConfiguration: {
+                  ...(offersAffirm ? { affirm: AFFIRM_CONFIGURATION } : {}),
                   ...(offersApplePay ? { applepay: walletConfiguration(applePayError) } : {}),
                   ...(offersGooglePay ? { googlepay: walletConfiguration(plainError) } : {}),
                   ...(offersPayPal
@@ -887,6 +924,7 @@ export function PaymentSettingAdyenPayment(props: Props): JSX.Element | null {
     offersPayPal,
     offersGooglePay,
     offersApplePay,
+    offersAffirm,
   ])
 
   // Terms accepted — or un-accepted — after PayPal's buttons rendered. `onInit`
