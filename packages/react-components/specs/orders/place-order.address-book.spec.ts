@@ -138,13 +138,39 @@ describe("setPlaceOrder saves to the address book on an order placed in the back
     orders.retrieve.mockResolvedValueOnce(PENDING).mockResolvedValueOnce(PLACED)
     orders.update.mockImplementation(async (attributes) => {
       if (attributes[SHIPPING] && updates().length === 2) throw ACCESS_DENIED
+      // Refused like any write on the placed order; a refused flag no longer fails the place (#1005).
+      if (attributes._place) throw ACCESS_DENIED
       return PLACED
     })
 
     const { result } = place()
 
     expect((await result).placed).toBe(true)
-    expect(updates()).toEqual([SAVE_BILLING, SAVE_SHIPPING, SAVE_SHIPPING])
-    expect(updates()).not.toContainEqual(PLACE)
+    expect(updates()).toEqual([SAVE_BILLING, SAVE_SHIPPING, PLACE, SAVE_SHIPPING])
+  })
+})
+
+// #1005: on the checkout's own place path a refused flag fell into the outer catch, and the
+// place failed with the payment already authorized; the flag stayed set, so every retry did too.
+describe("setPlaceOrder on its own place path", () => {
+  beforeEach(() => {
+    for (const fn of [orders.retrieve, orders.update, stripePayments.update]) fn.mockReset()
+    localStorage.clear()
+  })
+
+  it("still places the order when an address book flag is refused", async () => {
+    localStorage.setItem(BILLING, "true")
+    orders.retrieve.mockResolvedValue(PENDING)
+    stripePayments.update.mockResolvedValue(STRIPE_PAYMENT)
+    orders.update.mockImplementation(async (attributes) => {
+      if (attributes[BILLING]) throw ACCESS_DENIED
+      return PLACED
+    })
+
+    const { result } = place()
+
+    expect((await result).placed).toBe(true)
+    expect(updates()).toContainEqual(PLACE)
+    expect(localStorage.getItem(BILLING)).toBe("true")
   })
 })
