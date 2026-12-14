@@ -1,11 +1,12 @@
 import { useLineItems } from "@commercelayer/react-hooks-components"
 import type { LineItem } from "@commercelayer/sdk"
-import { type JSX, useCallback, useContext, useEffect, useRef } from "react"
+import { type JSX, useCallback, useContext, useEffect, useRef, useState } from "react"
 import CommerceLayerContext from "#context/CommerceLayerContext"
 import LineItemContext, { type LineItemContextValue } from "#context/LineItemContext"
 import OrderContext from "#context/OrderContext"
-import type { BaseError } from "#typings/errors"
+import type { BaseError, TAPIError } from "#typings/errors"
 import type { DefaultChildrenType } from "#typings/globals"
+import getErrors from "#utils/getErrors"
 import type { TLineItem } from "./LineItem"
 
 interface Props {
@@ -62,6 +63,9 @@ export function LineItems({
     deleteLineItem: hookDelete,
     reload: hookReload,
   } = useLineItems({ accessToken, orderId })
+  // The hook throws on a refused update or delete (a quantity above the stock, say).
+  // Kept here so `<Errors resource="line_items">` shows it, as `<LineItemsContainer>` did.
+  const [mutationErrors, setMutationErrors] = useState<BaseError[]>([])
 
   const lineItems =
     types != null
@@ -103,9 +107,37 @@ export function LineItems({
     void hookReload()
   }, [orderSignature, hookReload])
 
-  const errors: BaseError[] = error
+  const fetchErrors: BaseError[] = error
     ? [{ code: "INTERNAL_SERVER_ERROR", message: error, resource: "line_items" }]
     : []
+  const errors = [...fetchErrors, ...mutationErrors]
+
+  /** Runs a line item write, keeping a refusal as errors instead of throwing. `true` if it went through. */
+  const write = async (lineItemId: string, run: () => Promise<unknown>): Promise<boolean> => {
+    try {
+      await run()
+      setMutationErrors([])
+      return true
+    } catch (e) {
+      const apiErrors = getErrors({
+        error: e as TAPIError,
+        resource: "line_items",
+        attributes: { id: lineItemId },
+      })
+      // Not an API answer (a network failure): still say something went wrong.
+      setMutationErrors(
+        apiErrors ?? [
+          {
+            code: "INTERNAL_SERVER_ERROR",
+            message: e instanceof Error ? e.message : String(e),
+            resource: "line_items",
+            id: lineItemId,
+          },
+        ]
+      )
+      return false
+    }
+  }
 
   const contextValue: LineItemContextValue = {
     lineItems,
@@ -113,12 +145,13 @@ export function LineItems({
     errors,
     loader,
     updateLineItem: async (lineItemId, quantity = 1, hasExternalPrice) => {
-      await hookUpdate(lineItemId, quantity, hasExternalPrice)
+      if (!(await write(lineItemId, () => hookUpdate(lineItemId, quantity, hasExternalPrice))))
+        return
       await refreshOrder()
       onUpdate?.(lineItemId)
     },
     deleteLineItem: async (lineItemId) => {
-      await hookDelete(lineItemId)
+      if (!(await write(lineItemId, () => hookDelete(lineItemId)))) return
       await refreshOrder()
       onDelete?.(lineItemId)
     },
