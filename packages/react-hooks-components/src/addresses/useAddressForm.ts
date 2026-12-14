@@ -37,7 +37,7 @@ interface UseAddressFormParams {
   updateOrder?: (params: {
     id: string
     attributes: OrderUpdate
-  }) => Promise<{ order?: Order } | undefined>
+  }) => Promise<{ success?: boolean; order?: Order; error?: unknown } | undefined>
   /**
    * Isolates this instance's form state from the other instances working on the
    * same order. Leave it out unless you deliberately render two independent
@@ -329,6 +329,8 @@ export function useAddressForm({
             id: order.id,
             attributes: orderAttributes,
           })
+          // The context's `updateOrder` catches the API error and reports it here instead of throwing.
+          if (applied?.success === false) return { success: false, error: applied.error }
           return { success: true, order: applied?.order }
         }
 
