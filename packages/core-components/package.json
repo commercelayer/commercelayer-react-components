@@ -1,6 +1,6 @@
 {
   "name": "@commercelayer/core-components",
-  "version": "5.0.16",
+  "version": "5.1.0",
   "description": "Commerce Layer Core",
   "type": "module",
   "main": "./dist/index.js",
@@ -55,7 +55,7 @@
   },
   "dependencies": {
     "@commercelayer/js-auth": "^8.1.0",
-    "@commercelayer/sdk": "8.0.4"
+    "@commercelayer/sdk": "8.0.5"
   },
   "varlock": {
     "loadPath": "../../"
