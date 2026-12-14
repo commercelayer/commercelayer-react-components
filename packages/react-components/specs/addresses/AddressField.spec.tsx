@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import AddressField from "#components/addresses/AddressField"
 import AddressChildrenContext from "#context/AddressChildrenContext"
 import CustomerContext from "#context/CustomerContext"
@@ -65,6 +65,17 @@ describe("AddressField", () => {
     renderField({ type: "edit", label: "Edit", onClick })
     screen.getByTestId("address-field-").click()
     expect(onClick).toHaveBeenCalledWith(mockAddress)
+  })
+
+  it("exposes the edit action as a focusable button that Enter and Space trigger", () => {
+    const onClick = vi.fn()
+    renderField({ type: "edit", label: "Edit", onClick })
+    const edit = screen.getByRole("button", { name: "Edit" })
+    expect(edit.tabIndex).toBe(0)
+    fireEvent.keyDown(edit, { key: "Enter" })
+    fireEvent.keyDown(edit, { key: " " })
+    fireEvent.keyDown(edit, { key: "a" })
+    expect(onClick).toHaveBeenCalledTimes(2)
   })
 
   it("renders a delete anchor with label", () => {

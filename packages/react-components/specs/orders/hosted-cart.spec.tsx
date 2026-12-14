@@ -192,6 +192,33 @@ describe("HostedCart component", () => {
       })
     })
 
+    it("works from the keyboard: focus moves in on open, Escape closes and gives focus back", async () => {
+      const { panel } = renderMiniCart()
+      await waitFor(() => {
+        expect(panel()).toBeTruthy()
+      })
+      const dialog = screen.getByRole("dialog", { hidden: true })
+      // Closed and off screen: out of the tab order.
+      expect(dialog.hasAttribute("inert")).toBe(true)
+
+      const opener = screen.getByText("Open mini cart")
+      opener.focus()
+      fireEvent.click(opener)
+
+      const close = screen.getByRole("button", { name: "Close cart" })
+      await waitFor(() => {
+        expect(document.activeElement).toBe(close)
+      })
+      expect(dialog.hasAttribute("inert")).toBe(false)
+
+      fireEvent.keyDown(close, { key: "Escape" })
+      await waitFor(() => {
+        expect(panel()?.style.right).toBe("-25rem")
+      })
+      expect(dialog.hasAttribute("inert")).toBe(true)
+      expect(document.activeElement).toBe(opener)
+    })
+
     it("still ignores an add-to-cart open when openAdd is false", async () => {
       const { panel } = renderMiniCart({ openAdd: false })
 

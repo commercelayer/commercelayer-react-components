@@ -92,6 +92,16 @@ const defaultIconContainer = {
   color: "#686E6E",
 } satisfies CSSProperties
 
+// Strips the native button chrome so the close control looks like the bare icon it replaced.
+const closeButtonStyle = {
+  background: "none",
+  border: 0,
+  padding: 0,
+  color: "inherit",
+  cursor: "pointer",
+  lineHeight: 0,
+} satisfies CSSProperties
+
 const defaultStyle = {
   cart: defaultIframeStyle,
   container: defaultContainerStyle,
@@ -173,6 +183,7 @@ export function HostedCart({
 }: Props): JSX.Element | null {
   const [isOpen, setOpen] = useState(false)
   const ref = useRef<HTMLIFrameElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
   const loadedOrderIdRef = useRef<string | null>(null)
   const prevOpenRef = useRef<boolean | undefined>(undefined)
   // Whether the order has moved on since the iframe last loaded, so that the
@@ -344,6 +355,16 @@ export function HostedCart({
     )
   }, [onMessage])
 
+  // Move focus into the panel when it opens and give it back to the opener when it closes.
+  useEffect(() => {
+    if (type !== "mini" || !isOpen) return
+    const opener = document.activeElement as HTMLElement | null
+    closeRef.current?.focus()
+    return (): void => {
+      opener?.focus()
+    }
+  }, [type, isOpen])
+
   if (accessToken == null) return null
 
   /**
@@ -373,26 +394,36 @@ export function HostedCart({
           right: isOpen ? "0" : defaultStyle.container?.right,
           pointerEvents: isOpen ? "initial" : defaultStyle.container?.pointerEvents,
         }}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Cart"
+        // Off screen while closed: keep it out of the tab order and the accessibility tree.
+        inert={!isOpen}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onCloseCart()
+        }}
         {...props}
       >
         <div style={{ ...defaultStyle.iconContainer, ...style?.iconContainer }}>
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            fill="none"
-            viewBox="0 0 24 24"
-            strokeWidth={1.5}
-            stroke="currentColor"
-            style={{ ...defaultStyle.icon, ...style?.icon, cursor: "pointer" }}
-            onClick={onCloseCart}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                onCloseCart()
-              }
-            }}
+          <button
+            ref={closeRef}
+            type="button"
             aria-label="Close cart"
+            style={closeButtonStyle}
+            onClick={onCloseCart}
           >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-          </svg>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+              strokeWidth={1.5}
+              stroke="currentColor"
+              style={{ ...defaultStyle.icon, ...style?.icon, cursor: "pointer" }}
+              aria-hidden="true"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
         </div>
         <iframe
           title="Cart"

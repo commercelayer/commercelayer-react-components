@@ -119,7 +119,8 @@ export function CartLink(props: Props): JSX.Element | null {
   return children ? (
     <Parent {...parentProps}>{children}</Parent>
   ) : (
-    <a href={href} onClick={handleClick} target={target} rel="noreferrer" {...p}>
+    // "#" until the order exists: an <a> without href is not focusable, so the keyboard could not open the cart.
+    <a href={href ?? "#"} onClick={handleClick} target={target} rel="noreferrer" {...p}>
       {label}
     </a>
   )
