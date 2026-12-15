@@ -1,12 +1,13 @@
 import { render, screen } from "@testing-library/react"
-import { useContext } from "react"
-import { vi } from "vitest"
+import { useContext, useEffect } from "react"
+import { beforeEach, vi } from "vitest"
 import { Order } from "#components/orders/Order"
 import { OrderContainer } from "#components/orders/OrderContainer"
 import CommerceLayerContext from "#context/CommerceLayerContext"
 import OrderContext, { defaultOrderContext } from "#context/OrderContext"
 import OrderStorageContext from "#context/OrderStorageContext"
 import { useOrderContainer } from "#hooks/useOrderContainer"
+import { getSaveBillingAddressToAddressBook } from "#utils/localStorage"
 
 /**
  * Mock useOrderState so tests stay synchronous and don't require real API calls.
@@ -222,5 +223,53 @@ describe("useOrderContainer hook", () => {
 
     expect(result).not.toBeNull()
     expect(result!.order).toEqual(mockOrder)
+  })
+})
+
+// #1010: the save flags live in localStorage with no order id.
+describe("Order and the save flags", () => {
+  /** Reads the flag in a mount effect, like the address forms do. */
+  function FlagReader({ onRead }: { onRead: (v: boolean) => void }) {
+    useEffect(() => {
+      onRead(getSaveBillingAddressToAddressBook())
+    }, [onRead])
+    return null
+  }
+  const renderOrder = async (orderId: string) => {
+    const { useOrderState } = await import("#hooks/useOrderState")
+    vi.mocked(useOrderState).mockReturnValue({ ...defaultOrderContext, orderId })
+    const onRead = vi.fn()
+    render(
+      <Wrapper>
+        <Order>
+          <FlagReader onRead={onRead} />
+        </Order>
+      </Wrapper>
+    )
+    return onRead
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it("clears a flag ticked on another order before the forms read it", async () => {
+    localStorage.setItem("_customer_order_params_order_id", "ord_abandoned")
+    localStorage.setItem("_save_billing_address_to_customer_address_book", "true")
+    localStorage.setItem("_save_payment_source_to_customer_wallet", "true")
+
+    const onRead = await renderOrder("ord_next")
+
+    expect(onRead).toHaveBeenCalledWith(false)
+    expect(localStorage.getItem("_save_payment_source_to_customer_wallet")).toBeNull()
+  })
+
+  it("keeps a flag ticked on the same order (the return from a gateway redirect)", async () => {
+    localStorage.setItem("_customer_order_params_order_id", "ord_1")
+    localStorage.setItem("_save_billing_address_to_customer_address_book", "true")
+
+    const onRead = await renderOrder("ord_1")
+
+    expect(onRead).toHaveBeenCalledWith(true)
   })
 })
