@@ -191,7 +191,7 @@ describe("setPlaceOrder saves the card to the wallet on its own place path", () 
 
   // #1005: Braintree sends the flag before `_place`, and a refusal failed the place.
   it("still places a Braintree order when the wallet flag is refused", async () => {
-    localStorage.setItem(WALLET, "true")
+    localStorage.setItem(WALLET, "order-1")
     orders.update.mockImplementation(async (attributes) => {
       if (attributes[WALLET]) throw ACCESS_DENIED
       return PLACED
@@ -201,7 +201,7 @@ describe("setPlaceOrder saves the card to the wallet on its own place path", () 
 
     expect((await result).placed).toBe(true)
     expect(updates()).toContainEqual(PLACE)
-    expect(localStorage.getItem(WALLET)).toBe("true")
+    expect(localStorage.getItem(WALLET)).toBe("order-1")
   })
 
   it("reports a refused flag without failing the placed order", async () => {

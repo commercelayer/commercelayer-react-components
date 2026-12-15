@@ -158,10 +158,11 @@ describe("setPlaceOrder on its own place path", () => {
   beforeEach(() => {
     for (const fn of [orders.retrieve, orders.update, stripePayments.update]) fn.mockReset()
     localStorage.clear()
+    bindCustomerOrderParams("order-1")
   })
 
   it("still places the order when an address book flag is refused", async () => {
-    localStorage.setItem(BILLING, "true")
+    localStorage.setItem(BILLING, "order-1")
     orders.retrieve.mockResolvedValue(PENDING)
     stripePayments.update.mockResolvedValue(STRIPE_PAYMENT)
     orders.update.mockImplementation(async (attributes) => {
@@ -173,6 +174,6 @@ describe("setPlaceOrder on its own place path", () => {
 
     expect((await result).placed).toBe(true)
     expect(updates()).toContainEqual(PLACE)
-    expect(localStorage.getItem(BILLING)).toBe("true")
+    expect(localStorage.getItem(BILLING)).toBe("order-1")
   })
 })
