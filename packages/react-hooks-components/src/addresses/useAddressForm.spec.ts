@@ -216,6 +216,32 @@ describe("useAddressForm", () => {
     expect((outcome as any).error).toBeInstanceOf(Error)
   })
 
+  // #1004: the context's `updateOrder` catches the API error and returns `success: false`.
+  test("saveAddresses returns success=false when the provided updateOrder reports a failure", async () => {
+    const error = new Error("422")
+    const updateOrder = vi.fn().mockResolvedValue({ success: false, error })
+
+    const { result } = renderHook(() =>
+      useAddressForm({
+        accessToken: "token",
+        orderId: "ord_1",
+        // biome-ignore lint/suspicious/noExplicitAny: test cast
+        order: fakeOrder as any,
+        updateOrder,
+      })
+    )
+
+    await waitFor(() => expect(result.current.order).toBeDefined())
+
+    let outcome!: Awaited<ReturnType<typeof result.current.saveAddresses>>
+    await act(async () => {
+      outcome = await result.current.saveAddresses()
+    })
+
+    expect(updateOrder).toHaveBeenCalledTimes(1)
+    expect(outcome).toEqual({ success: false, error })
+  })
+
   test("isSaving is true during saveAddresses and false after", async () => {
     let resolveSave!: () => void
     mocks.saveOrderAddresses.mockImplementation(
@@ -367,7 +393,9 @@ describe("useAddressForm — state shared across instances", () => {
       scoped.result.current.setBillingAddress({ first_name: "John" })
     })
 
-    await waitFor(() => expect(scoped.result.current.billingAddress).toEqual({ first_name: "John" }))
+    await waitFor(() =>
+      expect(scoped.result.current.billingAddress).toEqual({ first_name: "John" })
+    )
     expect(bookish.result.current.billingAddress).toEqual({})
   })
 
