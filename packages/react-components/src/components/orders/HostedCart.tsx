@@ -278,7 +278,6 @@ export function HostedCart({
       // deliberate open still refreshes.
       if (source === "add-to-cart") staleRef.current = true
       if (source === "add-to-cart" && !openAdd) return
-      window.document.body.style.overflow = "hidden"
       if (src == null && resolvedOrderId == null) {
         setOrder(true)
       } else {
@@ -355,6 +354,16 @@ export function HostedCart({
     )
   }, [onMessage])
 
+  // Lock the page scroll while the panel is open. Tied to `isOpen`, so every way of
+  // closing it releases the lock: the close button, the cart app, `open={false}`, unmount.
+  useEffect(() => {
+    if (type !== "mini" || !isOpen) return
+    window.document.body.style.overflow = "hidden"
+    return (): void => {
+      window.document.body.style.removeProperty("overflow")
+    }
+  }, [type, isOpen])
+
   // Move focus into the panel when it opens and give it back to the opener when it closes.
   useEffect(() => {
     if (type !== "mini" || !isOpen) return
@@ -371,7 +380,6 @@ export function HostedCart({
    * Close the cart.
    */
   function onCloseCart(): void {
-    window.document.body.style.removeProperty("overflow")
     if (handleOpen != null) handleOpen()
     else setOpen(false)
   }

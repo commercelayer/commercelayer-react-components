@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { vi } from "vitest"
 import { CartLink } from "#components/orders/CartLink"
 import { HostedCart } from "#components/orders/HostedCart"
@@ -15,6 +15,10 @@ const accessToken =
 vi.mock("@iframe-resizer/parent", () => ({
   default: vi.fn(),
 }))
+
+// Captured so a test can send a message as the cart app would.
+const iframeResizerMock = vi.hoisted(() => vi.fn())
+vi.mock("iframe-resizer", () => ({ iframeResizer: iframeResizerMock }))
 
 describe("HostedCart component", () => {
   beforeEach(() => {
@@ -217,6 +221,49 @@ describe("HostedCart component", () => {
       })
       expect(dialog.hasAttribute("inert")).toBe(true)
       expect(document.activeElement).toBe(opener)
+    })
+
+    // #1009: only the close button and the backdrop released the scroll lock, so closing the
+    // panel from the cart app, or through `open={false}`, left the page unscrollable.
+    describe("page scroll lock", () => {
+      const openPanel = async (panel: () => HTMLElement | null | undefined): Promise<void> => {
+        await waitFor(() => {
+          expect(panel()).toBeTruthy()
+        })
+        expect(document.body.style.overflow).toBe("")
+        fireEvent.click(screen.getByText("Open mini cart"))
+        await waitFor(() => {
+          expect(panel()?.style.right).toBe("0px")
+        })
+        expect(document.body.style.overflow).toBe("hidden")
+      }
+
+      it("is released when the close button closes the panel", async () => {
+        const { panel } = renderMiniCart()
+        await openPanel(panel)
+
+        fireEvent.click(screen.getByRole("button", { name: "Close cart" }))
+
+        await waitFor(() => {
+          expect(panel()?.style.right).toBe("-25rem")
+        })
+        expect(document.body.style.overflow).toBe("")
+      })
+
+      it("is released when the cart app closes the panel", async () => {
+        const { panel } = renderMiniCart()
+        await openPanel(panel)
+
+        const { onMessage } = iframeResizerMock.mock.lastCall?.[0] ?? {}
+        act(() => {
+          onMessage({ message: { type: "close" } })
+        })
+
+        await waitFor(() => {
+          expect(panel()?.style.right).toBe("-25rem")
+        })
+        expect(document.body.style.overflow).toBe("")
+      })
     })
 
     it("still ignores an add-to-cart open when openAdd is false", async () => {
