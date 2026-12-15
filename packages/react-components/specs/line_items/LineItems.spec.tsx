@@ -472,6 +472,75 @@ describe("LineItems component", () => {
 
     expect(capturedErrors).toEqual([])
   })
+
+  // #1006: the hook throws on a refused write, and the rejection went unhandled while
+  // `<Errors resource="line_items">` stayed empty.
+  describe("a refused write", () => {
+    const OUT_OF_STOCK = {
+      errors: [
+        {
+          code: "VALIDATION_ERROR",
+          title: "out of stock",
+          detail: "quantity - out of stock",
+          status: "422",
+        },
+      ],
+    }
+    let ctx: React.ContextType<typeof LineItemContext>
+    function Consumer() {
+      ctx = useContext(LineItemContext)
+      return null
+    }
+
+    it("shows a refused update as a line item error, without refreshing or calling onUpdate", async () => {
+      mockUpdateLineItem.mockRejectedValueOnce(OUT_OF_STOCK)
+      const onUpdate = vi.fn()
+      render(
+        <Providers>
+          <LineItems onUpdate={onUpdate}>
+            <Consumer />
+          </LineItems>
+        </Providers>
+      )
+
+      await act(async () => {
+        await ctx.updateLineItem?.("li_1", 20)
+      })
+
+      expect(ctx.errors).toEqual([
+        expect.objectContaining({ code: "VALIDATION_ERROR", resource: "line_items", id: "li_1" }),
+      ])
+      expect(mockGetOrder).not.toHaveBeenCalled()
+      expect(onUpdate).not.toHaveBeenCalled()
+
+      // The next write that goes through clears it.
+      await act(async () => {
+        await ctx.updateLineItem?.("li_1", 3)
+      })
+      expect(ctx.errors).toEqual([])
+    })
+
+    it("shows a refused delete as a line item error, without calling onDelete", async () => {
+      mockDeleteLineItem.mockRejectedValueOnce(OUT_OF_STOCK)
+      const onDelete = vi.fn()
+      render(
+        <Providers>
+          <LineItems onDelete={onDelete}>
+            <Consumer />
+          </LineItems>
+        </Providers>
+      )
+
+      await act(async () => {
+        await ctx.deleteLineItem?.("li_1")
+      })
+
+      expect(ctx.errors).toEqual([
+        expect.objectContaining({ code: "VALIDATION_ERROR", resource: "line_items", id: "li_1" }),
+      ])
+      expect(onDelete).not.toHaveBeenCalled()
+    })
+  })
 })
 
 // When the order is updated externally and refetched, the line items cache has

@@ -49,6 +49,24 @@ function place(order: unknown = PENDING) {
   return { result, setOrder, setOrderErrors }
 }
 
+function setPlaceOrderWith(paymentType: string) {
+  return {
+    result: setPlaceOrder({
+      // biome-ignore lint/suspicious/noExplicitAny: test cast
+      state: { options: {}, paymentType, errors: [], isPermitted: true } as any,
+      // biome-ignore lint/suspicious/noExplicitAny: test cast
+      order: PENDING as any,
+      // biome-ignore lint/suspicious/noExplicitAny: test cast
+      config: { accessToken: "token" } as any,
+      // biome-ignore lint/suspicious/noExplicitAny: test cast
+      paymentSource: { id: "bp-1", type: paymentType } as any,
+      include: INCLUDE,
+      setOrder: vi.fn(),
+      setOrderErrors: vi.fn(),
+    }),
+  }
+}
+
 const updates = () => orders.update.mock.calls.map(([attributes]) => attributes)
 const walletUpdates = () => updates().filter((attributes) => attributes[WALLET] === true)
 
@@ -169,6 +187,21 @@ describe("setPlaceOrder saves the card to the wallet on its own place path", () 
     expect(orders.update.mock.invocationCallOrder[walletCall]).toBeLessThan(
       setOrder.mock.invocationCallOrder[0]
     )
+  })
+
+  // #1005: Braintree sends the flag before `_place`, and a refusal failed the place.
+  it("still places a Braintree order when the wallet flag is refused", async () => {
+    localStorage.setItem(WALLET, "true")
+    orders.update.mockImplementation(async (attributes) => {
+      if (attributes[WALLET]) throw ACCESS_DENIED
+      return PLACED
+    })
+
+    const { result } = setPlaceOrderWith("braintree_payments")
+
+    expect((await result).placed).toBe(true)
+    expect(updates()).toContainEqual(PLACE)
+    expect(localStorage.getItem(WALLET)).toBe("true")
   })
 
   it("reports a refused flag without failing the placed order", async () => {

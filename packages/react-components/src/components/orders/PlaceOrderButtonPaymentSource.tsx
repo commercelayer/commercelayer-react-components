@@ -445,7 +445,9 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
       status &&
       ["pending"].includes(order?.status) &&
       ["placing"].includes(status) &&
-      autoPlaceOrder
+      autoPlaceOrder &&
+      // A click sets `placing` too, and places the order itself.
+      placedReportedRef.current !== order.id
     ) {
       /**
        * Place order with Checkout.com using express payments
@@ -713,6 +715,9 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
       isValid = false
     }
     if (isValid && setPlaceOrderStatus != null) {
+      // Claimed before `placing`, which wakes the Checkout.com express effect: it would
+      // place this order a second time (#1002). Released below if the place fails.
+      placedReportedRef.current = order.id
       setPlaceOrderStatus({ status: "placing" })
       setForceDisable(true)
     }
@@ -729,12 +734,14 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
         setPlaceOrderStatus({ status: "placing" })
         onClick?.(placed)
       } else {
+        placedReportedRef.current = null
         setForceDisable(false)
         onClick?.(placed)
         setIsLoading(false)
         setPlaceOrderStatus({ status: "standby" })
       }
     } else {
+      placedReportedRef.current = null
       setIsLoading(false)
       setPlaceOrderStatus?.({ status: "standby" })
     }

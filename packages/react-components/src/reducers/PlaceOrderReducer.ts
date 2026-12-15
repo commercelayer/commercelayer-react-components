@@ -256,7 +256,9 @@ export async function setPlaceOrder({
         id: order.id,
         _place: true,
       }
-      await saveAddressesToCustomerAddressBook(sdk, order.id)
+      // A refused flag must not fail a place whose payment is already authorized (#1005): it
+      // stays set, and the next pass over the placed order sends it again.
+      await saveAddressesToCustomerAddressBook(sdk, order.id).catch(() => undefined)
       // Not on the return from Stripe: the payment is confirmed by then, and the current URL
       // never matches the stored one because Stripe appends its own parameters. The PATCH
       // would be one more write that an `auto_place` method can turn into a 401 (#900).
@@ -285,7 +287,7 @@ export async function setPlaceOrder({
       }
       switch (paymentType) {
         case "braintree_payments": {
-          await savePaymentSourceToCustomerWallet(sdk, order)
+          await savePaymentSourceToCustomerWallet(sdk, order).catch(() => undefined)
           const orderUpdated = await sdk.orders.update(updateAttributes, {
             include,
           })

@@ -290,6 +290,8 @@ export async function saveAddresses({
           id: order.id,
           attributes: orderAttributes,
         })
+        // `updateOrder` catches the API error and reports it here instead of throwing.
+        if (orderUpdated?.success === false) return { success: false, error: orderUpdated.error }
         return { success: true, order: orderUpdated?.order }
       }
     }

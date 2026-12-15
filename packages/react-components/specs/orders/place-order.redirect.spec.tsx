@@ -267,6 +267,53 @@ function StatefulAdyenReturn({ onClick }: { onClick: any }): ReactNode {
   )
 }
 
+/** Checkout.com authorized without 3DS, with the place status as real state the way the provider holds it. */
+function StatefulCheckoutComFrictionless({
+  setPlaceOrder,
+  onClick,
+}: {
+  // biome-ignore lint/suspicious/noExplicitAny: test cast
+  setPlaceOrder: any
+  // biome-ignore lint/suspicious/noExplicitAny: test cast
+  onClick: any
+}): ReactNode {
+  const [status, setStatus] = useState<"standby" | "placing" | "disabled">("standby")
+  const order = makeOrder({ status: "Authorized" }, { type: "checkout_com_payments" })
+  order.payment_method.payment_source_type = "checkout_com_payments"
+  return (
+    <Harness
+      order={order}
+      paymentType="checkout_com_payments"
+      options={{}}
+      setPlaceOrder={setPlaceOrder}
+      setPaymentSource={vi.fn().mockResolvedValue(order.payment_source)}
+      onsubmit={vi.fn().mockResolvedValue(true)}
+      onClick={onClick}
+      status={status}
+      // biome-ignore lint/suspicious/noExplicitAny: test cast
+      setPlaceOrderStatus={({ status }: any) => setStatus(status)}
+    />
+  )
+}
+
+/** A normal Adyen place through the widget, with the order as real state. */
+// biome-ignore lint/suspicious/noExplicitAny: test cast
+function StatefulAdyenPlace({ onClick }: { onClick: any }): ReactNode {
+  const [order, setOrder] = useState(makeOrder(undefined))
+  return (
+    <Harness
+      order={order}
+      paymentType="adyen_payments"
+      options={{}}
+      setPlaceOrder={reducerPlaceOrder(order, setOrder)}
+      setPaymentSource={vi.fn().mockResolvedValue({ id: "ps-1" })}
+      onsubmit={vi.fn().mockResolvedValue(true)}
+      onClick={onClick}
+      setOrder={setOrder}
+    />
+  )
+}
+
 describe("place order on redirect return", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -645,6 +692,43 @@ describe("place order on redirect return", () => {
     await waitFor(() => {
       expect(setPlaceOrder).toHaveBeenCalled()
     })
+  })
+
+  // #1002: the click sets `placing`, which used to wake the Checkout.com express effect, and
+  // both placed the same order: two `_place` requests and `onClick` twice.
+  it("Checkout.com authorized without 3DS places the order once from a click", async () => {
+    const setPlaceOrder = placeOrderSpy()
+    const onClick = vi.fn()
+    const { getByRole } = render(
+      <StatefulCheckoutComFrictionless setPlaceOrder={setPlaceOrder} onClick={onClick} />
+    )
+    getByRole("button").click()
+    await waitFor(() => {
+      expect(onClick).toHaveBeenCalled()
+    })
+    await settle()
+    expect(setPlaceOrder).toHaveBeenCalledTimes(1)
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  // #1003: the click publishes the order placed and authorized, and the Adyen effect meant for
+  // orders nothing else reports told the app a second time.
+  it("a normal Adyen place reports the placed order to onClick once", async () => {
+    ordersUpdate.mockResolvedValue(PLACED_ORDER)
+    ordersRetrieve.mockImplementation(async () =>
+      ordersUpdate.mock.calls.length > 0
+        ? PLACED_ORDER
+        : { id: "order-1", status: "pending", payment_status: "unpaid" }
+    )
+    const onClick = vi.fn()
+    const { getByRole } = render(<StatefulAdyenPlace onClick={onClick} />)
+    getByRole("button").click()
+    await waitFor(() => {
+      expect(onClick).toHaveBeenCalledWith(expect.objectContaining({ placed: true }))
+    })
+    await settle()
+    expect(ordersUpdate).toHaveBeenCalledTimes(1)
+    expect(onClick).toHaveBeenCalledTimes(1)
   })
 
   // #929: core can place the order on authorization, between the `_details` response and
