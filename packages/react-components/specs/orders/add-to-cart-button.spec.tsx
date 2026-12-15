@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { vi } from "vitest"
+import { afterEach, vi } from "vitest"
+import { ExternalFunction } from "#components/ExternalFunction"
 import { AddToCartButton } from "#components/orders/AddToCartButton"
 import CommerceLayerContext from "#context/CommerceLayerContext"
 import OrderContext, { defaultOrderContext } from "#context/OrderContext"
@@ -176,5 +177,62 @@ describe("AddToCartButton", () => {
       )
     ).toThrow("Cannot use <AddToCartButton/> outside of <Order/>")
     consoleSpy.mockRestore()
+  })
+})
+
+// #1007: the external function's errors used to crash inside the catch, so none reached the order.
+describe("AddToCartButton with an external function", () => {
+  const renderExternal = () => {
+    const orderCtx = makeOrderCtx()
+    render(
+      <Wrapper orderCtx={orderCtx}>
+        <ExternalFunction url="https://example.test/add">
+          <AddToCartButton skuCode="SKU1" />
+        </ExternalFunction>
+      </Wrapper>
+    )
+    fireEvent.click(screen.getByRole("button"))
+    return orderCtx
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("shows the errors the function answers with", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ errors: [{ code: "OUT_OF_STOCK", title: "Out of stock" }] }),
+          {
+            status: 422,
+          }
+        )
+      )
+    )
+
+    const orderCtx = renderExternal()
+
+    await waitFor(() =>
+      expect(orderCtx.setOrderErrors).toHaveBeenCalledWith([
+        { code: "OUT_OF_STOCK", title: "Out of stock", resource: "orders" },
+      ])
+    )
+    await waitFor(() =>
+      expect((screen.getByRole("button") as HTMLButtonElement).disabled).toBe(false)
+    )
+  })
+
+  it("still reports a failure when the answer carries no errors", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Bad gateway", { status: 502 })))
+
+    const orderCtx = renderExternal()
+
+    await waitFor(() =>
+      expect(orderCtx.setOrderErrors).toHaveBeenCalledWith([
+        expect.objectContaining({ code: "INTERNAL_SERVER_ERROR", resource: "orders" }),
+      ])
+    )
   })
 })

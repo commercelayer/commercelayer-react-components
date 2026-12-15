@@ -6,9 +6,11 @@ import OrderContext from "#context/OrderContext"
 import SkuChildrenContext from "#context/SkuChildrenContext"
 import SkuListsContext from "#context/SkuListsContext"
 import type { AddToCartReturn, CustomLineItem, LineItemOption } from "#reducers/OrderReducer"
+import type { TAPIError } from "#typings/errors"
 import type { ChildrenFunction } from "#typings/index"
 import { publish } from "#utils/events"
 import { getApplicationLink } from "#utils/getApplicationLink"
+import getErrors from "#utils/getErrors"
 import useCustomContext from "#utils/hooks/useCustomContext"
 import { jwt } from "#utils/jwt"
 import { getOrganizationConfig } from "#utils/organization"
@@ -149,6 +151,19 @@ export function AddToCartButton(props: Props): JSX.Element {
   const { skuLists } = useContext(SkuListsContext)
   const { sku } = useContext(SkuChildrenContext)
   const sCode = sku?.code ?? skuCode
+  /** `callExternalFunction` throws a plain `Error`, with the function's `errors` when it sent any. */
+  const reportExternalError = (error: unknown): undefined => {
+    setOrderErrors?.(
+      getErrors({ error: error as TAPIError, resource: "orders" }) ?? [
+        {
+          code: "INTERNAL_SERVER_ERROR",
+          message: error instanceof Error ? error.message : String(error),
+          resource: "orders",
+        },
+      ]
+    )
+    return undefined
+  }
   const handleClick = async (): Promise<
     | {
         success: boolean
@@ -189,10 +204,7 @@ export function AddToCartButton(props: Props): JSX.Element {
               }
               return res
             })
-            .catch(({ response }) => {
-              if (setOrderErrors) setOrderErrors(response.data)
-              return response
-            })
+            .catch(reportExternalError)
         }
       }
       if (!url && addToCart != null) {
@@ -255,10 +267,7 @@ export function AddToCartButton(props: Props): JSX.Element {
             }
             return res
           })
-          .catch(({ response }) => {
-            if (setOrderErrors) setOrderErrors(response.data)
-            return response
-          })
+          .catch(reportExternalError)
       }
       return undefined
     } finally {
