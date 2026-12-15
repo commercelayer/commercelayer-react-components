@@ -1,5 +1,5 @@
 import type { OrderCreate, Order as OrderSDK } from "@commercelayer/sdk"
-import { type JSX, useContext, useRef } from "react"
+import { type JSX, useContext } from "react"
 import CommerceLayerContext from "#context/CommerceLayerContext"
 import OrderContext from "#context/OrderContext"
 import OrderStorageContext from "#context/OrderStorageContext"
@@ -94,13 +94,8 @@ export function Order(props: Props): JSX.Element {
     ...storageCtx,
   })
   // In render, not in an effect: the address forms read the flags in their mount effects,
-  // which run before this component's. Once per id, so another tab's <Order> on a different
-  // order does not keep clearing what the shopper ticks here.
-  const boundOrderIdRef = useRef<string | undefined>(undefined)
-  if (orderValue.orderId && boundOrderIdRef.current !== orderValue.orderId) {
-    boundOrderIdRef.current = orderValue.orderId
-    bindCustomerOrderParams(orderValue.orderId)
-  }
+  // which run before this component's.
+  if (orderValue.orderId) bindCustomerOrderParams(orderValue.orderId)
   return <OrderContext.Provider value={orderValue}>{children}</OrderContext.Provider>
 }
 

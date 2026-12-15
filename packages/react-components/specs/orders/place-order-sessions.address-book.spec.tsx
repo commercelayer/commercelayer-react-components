@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { PlaceOrderButtonPaymentSessions } from "#components/orders/PlaceOrderButtonPaymentSessions"
 import CommerceLayerContext from "#context/CommerceLayerContext"
 import OrderContext, { defaultOrderContext } from "#context/OrderContext"
+import { bindCustomerOrderParams } from "#utils/localStorage"
 import {
   type PaymentGatewaySubmitResult,
   registerGatewayCollection,
@@ -99,8 +100,8 @@ async function clickPlace() {
 const updates = () => orders.update.mock.calls.map(([attributes]) => attributes)
 
 function checkBoth(): void {
-  localStorage.setItem(BILLING, "true")
-  localStorage.setItem(SHIPPING, "true")
+  localStorage.setItem(BILLING, "order-1")
+  localStorage.setItem(SHIPPING, "order-1")
 }
 
 beforeEach(() => {
@@ -108,6 +109,7 @@ beforeEach(() => {
   orders.update.mockReset()
   orders.update.mockResolvedValue(ORDER)
   localStorage.clear()
+  bindCustomerOrderParams("order-1")
   resetPaymentGatewayStore()
   resetTermsAcceptanceStore()
   authorizeGiftCardsMock.mockResolvedValue({ authorizedSessionIds: [], errors: [] })
@@ -200,7 +202,7 @@ describe("the payment_sessions place button saves to the address book", () => {
   })
 
   it("still places, and reports no error, when every save is refused", async () => {
-    localStorage.setItem(BILLING, "true")
+    localStorage.setItem(BILLING, "order-1")
     useFakeGateway({ status: "completed" })
     orders.update.mockRejectedValue(ACCESS_DENIED)
     renderButton()
@@ -211,7 +213,7 @@ describe("the payment_sessions place button saves to the address book", () => {
     expect(onClick).toHaveBeenCalledWith({ placed: true, order: ORDER })
     expect(setOrderErrors).not.toHaveBeenCalledWith(expect.arrayContaining([expect.anything()]))
     // Never accepted, so not cleared.
-    expect(localStorage.getItem(BILLING)).toBe("true")
+    expect(localStorage.getItem(BILLING)).toBe("order-1")
   })
 
   it("does not send a flag again on a second click once it was accepted", async () => {

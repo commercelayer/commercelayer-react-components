@@ -18,6 +18,7 @@ import OrderContext, { defaultOrderContext } from "#context/OrderContext"
 import PaymentMethodContext, { defaultPaymentMethodContext } from "#context/PaymentMethodContext"
 import PlaceOrderContext, { defaultPlaceOrderContext } from "#context/PlaceOrderContext"
 import { setPlaceOrder as reducerSetPlaceOrder } from "#reducers/PlaceOrderReducer"
+import { bindCustomerOrderParams } from "#utils/localStorage"
 
 const ordersRetrieve = vi
   .fn()
@@ -569,13 +570,14 @@ describe("place order on redirect return", () => {
 
     beforeEach(() => {
       localStorage.clear()
+      bindCustomerOrderParams("order-1")
       ordersUpdate.mockResolvedValue({ id: "order-1", status: "pending" })
     })
 
     it("sends them before the widget submits, which may redirect to the gateway", async () => {
       // An `auto_place` method can have the order placed by the backend before the shopper
       // is back, and then nothing on the return attempts a place to send them.
-      localStorage.setItem(BILLING, "true")
+      localStorage.setItem(BILLING, "order-1")
       const onsubmit = vi.fn().mockResolvedValue(true)
       const { getByRole } = render(
         <Harness
@@ -599,7 +601,7 @@ describe("place order on redirect return", () => {
     })
 
     it("leaves them to the place path on the return from a redirect", async () => {
-      localStorage.setItem(BILLING, "true")
+      localStorage.setItem(BILLING, "order-1")
       const setPlaceOrder = placeOrderSpy()
       render(
         <Harness
@@ -617,7 +619,7 @@ describe("place order on redirect return", () => {
       await waitFor(() => expect(setPlaceOrder).toHaveBeenCalled())
 
       expect(ordersUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ [BILLING]: true }))
-      expect(localStorage.getItem(BILLING)).toBe("true")
+      expect(localStorage.getItem(BILLING)).toBe("order-1")
     })
   })
 
@@ -1006,11 +1008,12 @@ describe("an Adyen order published placed and authorized", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    bindCustomerOrderParams("order-1")
     ordersUpdate.mockResolvedValue({ id: "order-1", status: "placed" })
   })
 
   it("sends the wallet flag before telling the app the order is placed", async () => {
-    localStorage.setItem(WALLET, "true")
+    localStorage.setItem(WALLET, "order-1")
     const onClick = vi.fn()
 
     renderPlaced(onClick)
@@ -1027,7 +1030,7 @@ describe("an Adyen order published placed and authorized", () => {
   })
 
   it("still tells the app when the wallet flag is refused", async () => {
-    localStorage.setItem(WALLET, "true")
+    localStorage.setItem(WALLET, "order-1")
     ordersUpdate.mockRejectedValue(new Error("refused"))
     const onClick = vi.fn()
 
@@ -1050,7 +1053,7 @@ describe("an Adyen order published placed and authorized", () => {
   })
 
   it("sends the flag once when the effect runs again for the same order", async () => {
-    localStorage.setItem(WALLET, "true")
+    localStorage.setItem(WALLET, "order-1")
     // Held, so a second run lands before the first has cleared the flag.
     let release!: () => void
     ordersUpdate.mockImplementation(
