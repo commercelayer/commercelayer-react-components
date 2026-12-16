@@ -38,4 +38,23 @@ describe("Errors", () => {
 
     expect(screen.getAllByText("billing address is invalid")).toHaveLength(1)
   })
+
+  it("shows two errors that differ only in their title", () => {
+    const error = validation("billing_address", "billing address is invalid")
+    render(
+      <OrderContext.Provider
+        value={{
+          ...defaultOrderContext,
+          errors: [
+            { ...error, title: "first" },
+            { ...error, title: "second" },
+          ],
+        }}
+      >
+        <Errors resource="orders" field="billing_address" />
+      </OrderContext.Provider>
+    )
+
+    expect(screen.getAllByText(/billing address is invalid/)).toHaveLength(2)
+  })
 })

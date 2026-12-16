@@ -60,10 +60,14 @@ type Props = TErrorComponent
 /** The same error reached through two contexts. The code alone is not enough: a 422 can carry one per field (#1008). */
 const sameError = (a: BaseError, b: BaseError): boolean =>
   a.code === b.code &&
+  a.message === b.message &&
   a.resource === b.resource &&
   a.field === b.field &&
   a.id === b.id &&
-  (a.detail ?? a.message) === (b.detail ?? b.message)
+  a.title === b.title &&
+  a.detail === b.detail &&
+  a.status === b.status &&
+  a.meta?.error === b.meta?.error
 
 export function Errors(props: Props): JSX.Element {
   const { children, messages = [], resource, field, ...p } = props
