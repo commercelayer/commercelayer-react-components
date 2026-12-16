@@ -3,6 +3,7 @@
 // signed-in customer's address was not saved. The API accepts them on a placed order, and
 // saves the address as soon as it gets one, so each goes out once and is then cleared.
 import { setPlaceOrder } from "#reducers/PlaceOrderReducer"
+import { bindCustomerOrderParams } from "#utils/localStorage"
 
 const orders = vi.hoisted(() => ({
   retrieve: vi.fn(),
@@ -59,8 +60,8 @@ function place() {
 const updates = () => orders.update.mock.calls.map(([attributes]) => attributes)
 
 function checkBoth(): void {
-  localStorage.setItem(BILLING, "true")
-  localStorage.setItem(SHIPPING, "true")
+  localStorage.setItem(BILLING, "order-1")
+  localStorage.setItem(SHIPPING, "order-1")
 }
 
 describe("setPlaceOrder saves to the address book on an order placed in the background", () => {
@@ -69,6 +70,7 @@ describe("setPlaceOrder saves to the address book on an order placed in the back
     // answer the next test's first read. Only these: `getSdk` keeps its return value.
     for (const fn of [orders.retrieve, orders.update, stripePayments.update]) fn.mockReset()
     localStorage.clear()
+    bindCustomerOrderParams("order-1")
   })
 
   it("sends the flags when the pre-check finds the order placed", async () => {
@@ -93,7 +95,7 @@ describe("setPlaceOrder saves to the address book on an order placed in the back
   })
 
   it("still reports the order as placed when a flag is refused", async () => {
-    localStorage.setItem(BILLING, "true")
+    localStorage.setItem(BILLING, "order-1")
     orders.retrieve.mockResolvedValue(PLACED)
     orders.update.mockRejectedValue(ACCESS_DENIED)
 
@@ -104,7 +106,7 @@ describe("setPlaceOrder saves to the address book on an order placed in the back
     expect(errors).toBeUndefined()
     expect(setOrderErrors).not.toHaveBeenCalled()
     // Not cleared: it was never accepted.
-    expect(localStorage.getItem(BILLING)).toBe("true")
+    expect(localStorage.getItem(BILLING)).toBe("order-1")
   })
 
   it("clears each flag once the API has accepted it", async () => {
@@ -156,10 +158,11 @@ describe("setPlaceOrder on its own place path", () => {
   beforeEach(() => {
     for (const fn of [orders.retrieve, orders.update, stripePayments.update]) fn.mockReset()
     localStorage.clear()
+    bindCustomerOrderParams("order-1")
   })
 
   it("still places the order when an address book flag is refused", async () => {
-    localStorage.setItem(BILLING, "true")
+    localStorage.setItem(BILLING, "order-1")
     orders.retrieve.mockResolvedValue(PENDING)
     stripePayments.update.mockResolvedValue(STRIPE_PAYMENT)
     orders.update.mockImplementation(async (attributes) => {
@@ -171,6 +174,6 @@ describe("setPlaceOrder on its own place path", () => {
 
     expect((await result).placed).toBe(true)
     expect(updates()).toContainEqual(PLACE)
-    expect(localStorage.getItem(BILLING)).toBe("true")
+    expect(localStorage.getItem(BILLING)).toBe("order-1")
   })
 })

@@ -8,6 +8,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react"
 import { StripePayment } from "#components/payment_source/StripePayment"
 import OrderContext, { defaultOrderContext } from "#context/OrderContext"
 import PaymentMethodContext, { defaultPaymentMethodContext } from "#context/PaymentMethodContext"
+import { bindCustomerOrderParams } from "#utils/localStorage"
 
 interface FakeElements {
   clientSecret: string
@@ -55,6 +56,7 @@ vi.mock("#hooks/usePlaceOrderStateContext", () => ({
 const setPaymentRef = vi.fn()
 
 beforeEach(() => {
+  bindCustomerOrderParams("order-1")
   groups = []
   vi.clearAllMocks()
 })
@@ -131,7 +133,7 @@ describe("StripePayment", () => {
     const checkbox = registeredForm().querySelector("input[type=checkbox]") as HTMLInputElement
 
     fireEvent.click(checkbox)
-    expect(localStorage.getItem("_save_payment_source_to_customer_wallet")).toBe("true")
+    expect(localStorage.getItem("_save_payment_source_to_customer_wallet")).toBe("order-1")
     fireEvent.click(checkbox)
     expect(localStorage.getItem("_save_payment_source_to_customer_wallet")).toBe("false")
   })
@@ -139,7 +141,7 @@ describe("StripePayment", () => {
   // A place can submit the form twice, and the host's checkbox can remount unticked in between
   // (mfe-checkout's Adyen wallet spec): the second submit must not undo the shopper's "true".
   it("keeps the save-to-wallet flag when a submit sees the checkbox unticked", async () => {
-    localStorage.setItem("_save_payment_source_to_customer_wallet", "true")
+    localStorage.setItem("_save_payment_source_to_customer_wallet", "order-1")
     render(tree("pi_old_secret_a", true))
     await waitFor(() => expect(registeredForm()).toBeDefined())
 
@@ -147,7 +149,7 @@ describe("StripePayment", () => {
       await registeredForm().onsubmit()
     })
 
-    expect(localStorage.getItem("_save_payment_source_to_customer_wallet")).toBe("true")
+    expect(localStorage.getItem("_save_payment_source_to_customer_wallet")).toBe("order-1")
   })
 
   it("keeps the same Elements group while the client secret does not change", async () => {

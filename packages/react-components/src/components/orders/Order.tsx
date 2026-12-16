@@ -8,6 +8,7 @@ import type { ResourceIncluded } from "#reducers/OrderReducer"
 import type { BaseMetadataObject } from "#typings"
 import type { DefaultChildrenType } from "#typings/globals"
 import useCustomContext from "#utils/hooks/useCustomContext"
+import { bindCustomerOrderParams } from "#utils/localStorage"
 
 interface Props {
   children: DefaultChildrenType
@@ -92,6 +93,9 @@ export function Order(props: Props): JSX.Element {
     include,
     ...storageCtx,
   })
+  // In render, not in an effect: the address forms read the flags in their mount effects,
+  // which run before this component's.
+  if (orderValue.orderId) bindCustomerOrderParams(orderValue.orderId)
   return <OrderContext.Provider value={orderValue}>{children}</OrderContext.Provider>
 }
 

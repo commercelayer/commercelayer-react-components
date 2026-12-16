@@ -1,12 +1,13 @@
 import { render, screen } from "@testing-library/react"
-import { useContext } from "react"
-import { vi } from "vitest"
+import { useContext, useEffect } from "react"
+import { beforeEach, vi } from "vitest"
 import { Order } from "#components/orders/Order"
 import { OrderContainer } from "#components/orders/OrderContainer"
 import CommerceLayerContext from "#context/CommerceLayerContext"
 import OrderContext, { defaultOrderContext } from "#context/OrderContext"
 import OrderStorageContext from "#context/OrderStorageContext"
 import { useOrderContainer } from "#hooks/useOrderContainer"
+import { getSaveBillingAddressToAddressBook, setCustomerOrderParam } from "#utils/localStorage"
 
 /**
  * Mock useOrderState so tests stay synchronous and don't require real API calls.
@@ -222,5 +223,74 @@ describe("useOrderContainer hook", () => {
 
     expect(result).not.toBeNull()
     expect(result!.order).toEqual(mockOrder)
+  })
+})
+
+/** Reads the flag in a mount effect, like the address forms do. */
+function FlagReader({ onRead }: { onRead: (v: boolean) => void }) {
+  useEffect(() => {
+    onRead(getSaveBillingAddressToAddressBook())
+  }, [onRead])
+  return null
+}
+
+// #1010: the save flags live in localStorage, which every tab and every order shares.
+describe("Order and the save flags", () => {
+  const renderOrder = async (orderId: string) => {
+    const { useOrderState } = await import("#hooks/useOrderState")
+    vi.mocked(useOrderState).mockReturnValue({ ...defaultOrderContext, orderId })
+    const onRead = vi.fn()
+    const view = render(
+      <Wrapper>
+        <Order>
+          <FlagReader onRead={onRead} />
+        </Order>
+      </Wrapper>
+    )
+    return { onRead, unmount: view.unmount }
+  }
+  const billing = "_save_billing_address_to_customer_address_book"
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it("does not read a flag ticked on another order (an abandoned checkout, another tab)", async () => {
+    ;(await renderOrder("ord_abandoned")).unmount()
+    setCustomerOrderParam(billing, "true")
+
+    const { onRead } = await renderOrder("ord_next")
+
+    expect(onRead).toHaveBeenCalledWith(false)
+  })
+
+  it("leaves the other order's flag in place for its own tab", async () => {
+    ;(await renderOrder("ord_tab_a")).unmount()
+    setCustomerOrderParam(billing, "true")
+
+    // Another tab opens an <Order> on a different order, then the first tab reads again.
+    ;(await renderOrder("ord_tab_b")).unmount()
+    const { onRead } = await renderOrder("ord_tab_a")
+
+    expect(onRead).toHaveBeenCalledWith(true)
+  })
+
+  it("reads a flag ticked on the same order (the return from a gateway redirect)", async () => {
+    ;(await renderOrder("ord_1")).unmount()
+    setCustomerOrderParam(billing, "true")
+
+    const { onRead } = await renderOrder("ord_1")
+
+    expect(onRead).toHaveBeenCalledWith(true)
+  })
+
+  it("reads a flag cleared by writing false directly, as mfe-checkout does", async () => {
+    ;(await renderOrder("ord_1")).unmount()
+    setCustomerOrderParam(billing, "true")
+    localStorage.setItem(billing, "false")
+
+    const { onRead } = await renderOrder("ord_1")
+
+    expect(onRead).toHaveBeenCalledWith(false)
   })
 })

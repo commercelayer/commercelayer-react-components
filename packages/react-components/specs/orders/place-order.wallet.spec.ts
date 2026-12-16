@@ -3,6 +3,7 @@
 // signed-in customer asked to save was not saved. It goes out on every branch that finds the
 // order placed, once, and is then cleared.
 import { setPlaceOrder } from "#reducers/PlaceOrderReducer"
+import { bindCustomerOrderParams } from "#utils/localStorage"
 
 const orders = vi.hoisted(() => ({
   retrieve: vi.fn(),
@@ -96,11 +97,12 @@ describe("setPlaceOrder saves the card to the wallet on an order placed in the b
     for (const fn of [orders.retrieve, orders.update]) fn.mockReset()
     orders.update.mockResolvedValue(PLACED)
     localStorage.clear()
+    bindCustomerOrderParams("order-1")
   })
 
   describe.each(Object.entries(PLACED_BRANCHES))("when %s", (_, run) => {
     it("sends the wallet flag and clears it", async () => {
-      localStorage.setItem(WALLET, "true")
+      localStorage.setItem(WALLET, "order-1")
 
       const { result } = run(PLACED)
 
@@ -117,7 +119,7 @@ describe("setPlaceOrder saves the card to the wallet on an order placed in the b
     })
 
     it("sends nothing for an order with nothing to pay", async () => {
-      localStorage.setItem(WALLET, "true")
+      localStorage.setItem(WALLET, "order-1")
 
       const { result } = run(PLACED_FREE)
 
@@ -127,7 +129,7 @@ describe("setPlaceOrder saves the card to the wallet on an order placed in the b
   })
 
   it("still reports the order as placed when the wallet flag is refused", async () => {
-    localStorage.setItem(WALLET, "true")
+    localStorage.setItem(WALLET, "order-1")
     orders.retrieve.mockResolvedValue(PLACED)
     orders.update.mockRejectedValue(ACCESS_DENIED)
 
@@ -139,12 +141,12 @@ describe("setPlaceOrder saves the card to the wallet on an order placed in the b
     expect(setOrderErrors).not.toHaveBeenCalled()
     expect(walletUpdates()).toEqual([SAVE_WALLET])
     // Not cleared: it was never accepted.
-    expect(localStorage.getItem(WALLET)).toBe("true")
+    expect(localStorage.getItem(WALLET)).toBe("order-1")
   })
 
   it("does not send the flag again on a second pass over the placed order", async () => {
     // The automatic attempt and a click, or the return from a redirect.
-    localStorage.setItem(WALLET, "true")
+    localStorage.setItem(WALLET, "order-1")
     orders.retrieve.mockResolvedValue(PLACED)
 
     await place().result
@@ -160,10 +162,11 @@ describe("setPlaceOrder saves the card to the wallet on its own place path", () 
     orders.retrieve.mockResolvedValue(PENDING)
     orders.update.mockResolvedValue(PLACED)
     localStorage.clear()
+    bindCustomerOrderParams("order-1")
   })
 
   it("sends the flag after placing and clears it", async () => {
-    localStorage.setItem(WALLET, "true")
+    localStorage.setItem(WALLET, "order-1")
 
     const { result } = place()
 
@@ -174,7 +177,7 @@ describe("setPlaceOrder saves the card to the wallet on its own place path", () 
 
   it("sends the flag before publishing the placed order", async () => {
     // An app that leaves the checkout on the placed order would drop a request still to go.
-    localStorage.setItem(WALLET, "true")
+    localStorage.setItem(WALLET, "order-1")
 
     const { result, setOrder } = place()
     await result
@@ -188,7 +191,7 @@ describe("setPlaceOrder saves the card to the wallet on its own place path", () 
 
   // #1005: Braintree sends the flag before `_place`, and a refusal failed the place.
   it("still places a Braintree order when the wallet flag is refused", async () => {
-    localStorage.setItem(WALLET, "true")
+    localStorage.setItem(WALLET, "order-1")
     orders.update.mockImplementation(async (attributes) => {
       if (attributes[WALLET]) throw ACCESS_DENIED
       return PLACED
@@ -198,11 +201,11 @@ describe("setPlaceOrder saves the card to the wallet on its own place path", () 
 
     expect((await result).placed).toBe(true)
     expect(updates()).toContainEqual(PLACE)
-    expect(localStorage.getItem(WALLET)).toBe("true")
+    expect(localStorage.getItem(WALLET)).toBe("order-1")
   })
 
   it("reports a refused flag without failing the placed order", async () => {
-    localStorage.setItem(WALLET, "true")
+    localStorage.setItem(WALLET, "order-1")
     orders.update.mockImplementation(async (attributes) => {
       if (attributes[WALLET]) throw ACCESS_DENIED
       return PLACED
@@ -212,6 +215,6 @@ describe("setPlaceOrder saves the card to the wallet on its own place path", () 
 
     expect((await result).placed).toBe(true)
     expect(setOrderErrors).toHaveBeenCalled()
-    expect(localStorage.getItem(WALLET)).toBe("true")
+    expect(localStorage.getItem(WALLET)).toBe("order-1")
   })
 })
