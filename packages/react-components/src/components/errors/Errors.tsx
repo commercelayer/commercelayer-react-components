@@ -11,7 +11,7 @@ import OrderContext from "#context/OrderContext"
 import PaymentMethodChildrenContext from "#context/PaymentMethodChildrenContext"
 import ShipmentContext from "#context/ShipmentContext"
 import { usePaymentMethodStateContext } from "#hooks/usePaymentMethodStateContext"
-import type { CodeErrorType } from "#typings/errors"
+import type { BaseError, CodeErrorType } from "#typings/errors"
 import type { ChildrenFunction } from "#typings/index"
 
 export type TResourceError =
@@ -57,6 +57,14 @@ export interface TErrorComponent extends Omit<JSX.IntrinsicElements["span"], "ch
 
 type Props = TErrorComponent
 
+/** The same error reached through two contexts. The code alone is not enough: a 422 can carry one per field (#1008). */
+const sameError = (a: BaseError, b: BaseError): boolean =>
+  a.code === b.code &&
+  a.resource === b.resource &&
+  a.field === b.field &&
+  a.id === b.id &&
+  (a.detail ?? a.message) === (b.detail ?? b.message)
+
 export function Errors(props: Props): JSX.Element {
   const { children, messages = [], resource, field, ...p } = props
   const { payment } = useContext(PaymentMethodChildrenContext)
@@ -99,7 +107,7 @@ export function Errors(props: Props): JSX.Element {
       currentPaymentMethodType,
       currentPaymentMethodId,
     ]
-  ).filter((v, k, a) => v?.code !== a[k - 1]?.code)
+  ).filter((v, k, a) => a.findIndex((w) => sameError(w, v)) === k)
   const addressesErrors = useMemo(() => [...(addressErrors || [])], [addressErrors])
   const msgErrors = getAllErrors({
     allErrors: [...allErrors, ...addressesErrors],
