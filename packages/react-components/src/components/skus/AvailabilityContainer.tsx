@@ -4,6 +4,7 @@ import AvailabilityContext from "#context/AvailabilityContext"
 import CommerceLayerContext from "#context/CommerceLayerContext"
 import LineItemChildrenContext from "#context/LineItemChildrenContext"
 import SkuChildrenContext from "#context/SkuChildrenContext"
+import { availabilitySku } from "#utils/availabilitySku"
 import useCustomContext from "#utils/hooks/useCustomContext"
 import { useDeprecatedContainer } from "#utils/useDeprecatedContainer"
 
@@ -62,16 +63,16 @@ export function AvailabilityContainer({
     accessToken ?? "",
     interceptors
   )
-  const sCode = skuCode ?? lineItem?.sku_code ?? sku?.code
+  const { skuCode: sCode, skuId: sId } = availabilitySku({ skuCode, skuId }, lineItem, sku)
 
   useEffect(() => {
-    if (accessToken != null && accessToken !== "" && (sCode != null || skuId != null)) {
-      fetchAvailability({ skuCode: sCode, skuId })
+    if (accessToken != null && accessToken !== "" && (sCode != null || sId != null)) {
+      fetchAvailability({ skuCode: sCode, skuId: sId })
     }
     return () => {
       clearAvailability()
     }
-  }, [accessToken, sCode, skuId, clearAvailability, fetchAvailability])
+  }, [accessToken, sCode, sId, clearAvailability, fetchAvailability])
 
   useEffect(() => {
     if (getQuantity != null && availability?.quantity != null) {
