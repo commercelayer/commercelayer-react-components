@@ -195,9 +195,6 @@ importers:
       braintree-web:
         specifier: ^3.148.0
         version: 3.148.0
-      frames-react:
-        specifier: ^1.2.4
-        version: 1.2.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       iframe-resizer:
         specifier: 4.3.11
         version: 4.3.11
@@ -2347,12 +2344,6 @@ packages:
 
   framebus@6.2.0:
     resolution: {integrity: sha512-EICZE8JPgBetwS+lWCrGPDmhzNmfX8kok+7l9gxt8EnUAoFBbMchydZKTs3aAsw/nR6e2SZUK1ZrZH7fdUsGFQ==}
-
-  frames-react@1.2.4:
-    resolution: {integrity: sha512-W3x2MJ+YLf1AIzGpBOkMQ+dtN+BQZfjkyZZElVu1+3M6lwYPeXgS467S07GJIagfiplGu0XEMT8zqw0qW0sjMQ==}
-    peerDependencies:
-      react: ^17.0.0 || ^18.0.0 || ^19.0.0
-      react-dom: ^17.0.0 || ^18.0.0 || ^19.0.0
 
   fsevents@2.3.3:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
@@ -5223,13 +5214,6 @@ snapshots:
   framebus@6.2.0:
     dependencies:
       '@braintree/uuid': 2.0.0
-
-  frames-react@1.2.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
-    dependencies:
-      classnames: 2.5.1
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-      tslib: 2.9.1
 
   fsevents@2.3.3:
     optional: true
