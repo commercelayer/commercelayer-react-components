@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { setPaymentMethod, setPaymentSource } from "#reducers/PaymentMethodReducer"
 
 const stripeCreate = vi.fn()
+const stripeRetrieve = vi.fn()
+const stripeUpdate = vi.fn()
 const wireCreate = vi.fn()
 
 vi.mock("@commercelayer/core-components", async (importOriginal) => {
@@ -11,7 +13,7 @@ vi.mock("@commercelayer/core-components", async (importOriginal) => {
     getSdk: vi.fn(() => ({
       orders: { relationship: vi.fn().mockReturnValue({}) },
       payment_methods: { relationship: vi.fn((id: string) => ({ id })) },
-      stripe_payments: { create: stripeCreate },
+      stripe_payments: { create: stripeCreate, retrieve: stripeRetrieve, update: stripeUpdate },
       wire_transfers: { create: wireCreate },
     })),
   }
@@ -37,6 +39,8 @@ function createParams(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   stripeCreate.mockReset().mockResolvedValue({ id: "sp-1", type: "stripe_payments" })
   wireCreate.mockReset().mockResolvedValue({ id: "wt-1", type: "wire_transfers" })
+  stripeRetrieve.mockReset().mockResolvedValue({ id: "sp-1", type: "stripe_payments" })
+  stripeUpdate.mockReset().mockResolvedValue({ id: "sp-1", type: "stripe_payments" })
 })
 
 describe("setPaymentSource request coalescing", () => {
@@ -79,6 +83,36 @@ describe("setPaymentSource request coalescing", () => {
 
     expect(updateOrder).toHaveBeenCalledTimes(1)
     expect(stripeCreate).not.toHaveBeenCalled()
+  })
+
+  // #1021: a write issued while a read of the same source is in flight got the read's
+  // result and was never sent.
+  it("sends a write on a source while a read of it is in flight", async () => {
+    await Promise.all([
+      setPaymentSource(createParams({ paymentSourceId: "sp-1" })),
+      setPaymentSource(createParams({ paymentSourceId: "sp-1", attributes: { _details: 1 } })),
+    ])
+
+    expect(stripeRetrieve).toHaveBeenCalledTimes(1)
+    expect(stripeUpdate).toHaveBeenCalledTimes(1)
+    expect(stripeUpdate).toHaveBeenCalledWith({ id: "sp-1", _details: 1 })
+  })
+
+  it("sends both of two different writes on the same source", async () => {
+    await Promise.all([
+      setPaymentSource(createParams({ paymentSourceId: "sp-1", attributes: { _details: 1 } })),
+      setPaymentSource(createParams({ paymentSourceId: "sp-1", attributes: { _authorize: 1 } })),
+    ])
+
+    expect(stripeUpdate).toHaveBeenCalledTimes(2)
+  })
+
+  it("still sends one request for two identical writes on the same source", async () => {
+    const params = createParams({ paymentSourceId: "sp-1", attributes: { _details: 1 } })
+
+    await Promise.all([setPaymentSource(params), setPaymentSource(params)])
+
+    expect(stripeUpdate).toHaveBeenCalledTimes(1)
   })
 })
 
