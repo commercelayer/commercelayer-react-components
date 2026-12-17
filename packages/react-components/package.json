@@ -69,7 +69,6 @@
     "@tanstack/react-table": "^8.21.3",
     "@types/iframe-resizer": "^4.0.0",
     "braintree-web": "^3.148.0",
-    "frames-react": "^1.2.4",
     "iframe-resizer": "4.3.11",
     "rapid-form": "^5.0.0"
   },

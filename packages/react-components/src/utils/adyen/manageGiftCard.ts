@@ -33,12 +33,12 @@ export function manageGiftCard({ order }: Props): ReturnTypes | null {
   if (!isGiftCard) return null
   // @ts-expect-error No type for payment_response additionalData
   const additionalData = getPaymentSource?.payment_response?.additionalData
-  const amount =
+  const amount: number =
     // @ts-expect-error No type for payment_response amount
-    getPaymentSource?.payment_response?.amount?.value ?? (0 as number)
+    getPaymentSource?.payment_response?.amount?.value ?? 0
   const giftCardData: GiftCardData = {
     cardSummary: additionalData?.cardSummary ?? "",
-    currentBalanceValue: amount ?? Number.parseInt(additionalData?.currentBalanceValue, 10) ?? 0,
+    currentBalanceValue: amount,
     currentBalanceCurrency: additionalData?.currentBalanceCurrency ?? "",
     cardBrand: additionalData?.originalSelectedBrand ?? additionalData?.paymentMethod ?? "",
     formattedBalanceValue: additionalData?.currentBalanceValue ?? "",
