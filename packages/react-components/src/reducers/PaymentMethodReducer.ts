@@ -356,14 +356,20 @@ function createKey(orderId: string, paymentResource: PaymentResource): string {
 export async function setPaymentSource(
   params: SetPaymentSourceParams
 ): Promise<PaymentSourceType | undefined | null> {
-  const { order, paymentResource, customerPaymentSourceId, paymentSourceId, dispatch } = params
+  const { order, paymentResource, customerPaymentSourceId, paymentSourceId, attributes, dispatch } =
+    params
   // Without a stable order id there is no real request to coalesce.
   if (order?.id == null) {
     return runSetPaymentSource(params)
   }
-  const key = `${order.id}:${paymentResource}:${
-    customerPaymentSourceId ?? paymentSourceId ?? "create"
-  }`
+  // On an existing source, a read and a write (or two different writes) are different
+  // operations: merging them would drop the write. The attributes go over the wire as
+  // JSON, so they stringify.
+  const operation =
+    paymentSourceId != null && customerPaymentSourceId == null
+      ? `${paymentSourceId}:${attributes != null ? `update:${JSON.stringify(attributes)}` : "retrieve"}`
+      : (customerPaymentSourceId ?? "create")
+  const key = `${order.id}:${paymentResource}:${operation}`
   const existing = inFlightPaymentSourceRequests.get(key)
   if (existing != null) {
     return existing
