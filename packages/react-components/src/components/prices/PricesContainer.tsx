@@ -24,7 +24,8 @@ interface Props {
    */
   loader?: LoaderType
   /**
-   * Prices per page to be fetched
+   * Prices per page to be fetched, in a single request. Without it, the prices of every
+   * SKU code are fetched, 25 codes per request.
    */
   perPage?: QueryPageSize
   /**
@@ -53,7 +54,7 @@ export function PricesContainer({
   children,
   skuCode = "",
   loader = "Loading...",
-  perPage = 10,
+  perPage,
   filters = {},
 }: Props): JSX.Element {
   useDeprecatedContainer("PricesContainer", "`<Price skuCode>` or the `usePrices` hook")
@@ -89,7 +90,8 @@ export function PricesContainer({
       fetchTimerRef.current = setTimeout(() => {
         fetchPrices({
           filters: { sku_code_in: codes.join(","), ...filters },
-          pageSize: perPage,
+          // Without one, usePrices reads every code, 25 per request (#1019).
+          ...(perPage != null && { pageSize: perPage }),
         })
       }, 50)
     }

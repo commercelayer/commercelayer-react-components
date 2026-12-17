@@ -80,16 +80,38 @@ export function usePrices(accessToken: string, interceptors?: InterceptorManager
         ? ["prices", "batch", accessToken, batchCodes]
         : ["prices", "get", accessToken, fetchParams]
       : null,
-    async (): Promise<Price[]> =>
-      batchCodes != null
-        ? fetchInChunks(batchCodes, (codes, pageSize) =>
-            getPrices({
-              accessToken,
-              params: { filters: { sku_code_in: codes.join(",") }, pageSize },
-              interceptors,
-            })
-          )
-        : getPrices({ accessToken, params: fetchParams, interceptors }),
+    async (): Promise<Price[]> => {
+      if (batchCodes != null) {
+        return fetchInChunks(batchCodes, (codes, pageSize) =>
+          getPrices({
+            accessToken,
+            params: { filters: { sku_code_in: codes.join(",") }, pageSize },
+            interceptors,
+          })
+        )
+      }
+      // A code list with no page asked for is read whole, like the standalone batch: a
+      // single request would stop at the API's default page of 10 (#1019).
+      const codes = fetchParams?.filters?.sku_code_in
+      if (
+        typeof codes === "string" &&
+        fetchParams?.pageSize == null &&
+        fetchParams?.pageNumber == null
+      ) {
+        return fetchInChunks(codes.split(","), (chunk, pageSize) =>
+          getPrices({
+            accessToken,
+            params: {
+              ...fetchParams,
+              filters: { ...fetchParams?.filters, sku_code_in: chunk.join(",") },
+              pageSize,
+            },
+            interceptors,
+          })
+        )
+      }
+      return getPrices({ accessToken, params: fetchParams, interceptors })
+    },
     { revalidateOnFocus: false, revalidateOnReconnect: false }
   )
 

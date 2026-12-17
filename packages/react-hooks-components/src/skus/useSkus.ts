@@ -97,6 +97,22 @@ export function useSkus(accessToken: string, interceptors?: InterceptorManager):
           })
         )
       }
+      // A code list with no page asked for is read whole, like the standalone batch: a
+      // single request would stop at the API's default page of 10 (#1019).
+      const codes = params?.filters?.code_in
+      if (typeof codes === "string" && params?.pageSize == null && params?.pageNumber == null) {
+        return await fetchInChunks(codes.split(","), (chunk, pageSize) =>
+          getSkus({
+            accessToken,
+            params: {
+              ...params,
+              filters: { ...params?.filters, code_in: chunk.join(",") },
+              pageSize,
+            },
+            interceptors,
+          })
+        )
+      }
       return await getSkus({ accessToken, params, interceptors })
     },
     {
