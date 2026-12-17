@@ -17,12 +17,14 @@ import type { PlaceOrderOptions } from "#reducers/PlaceOrderReducer"
 import type { BaseError } from "#typings/errors"
 import type { ChildrenFunction } from "#typings/index"
 import {
+  markSubscriptionCardForWallet,
   saveAddressesToCustomerAddressBook,
   savePaymentSourceToCustomerWallet,
 } from "#utils/customerOrderOptions"
 import getCardDetails from "#utils/getCardDetails"
 import { isAdyenAuthorizedResultCode, isRefusedPaymentResponse } from "#utils/paymentAuthorization"
 import { checkPaymentIntent } from "#utils/stripe/retrievePaymentIntent"
+import { updateOrderSubscriptionCustomerPaymentSource } from "#utils/updateOrderSubscriptionCustomerPaymentSource"
 import Parent from "../utils/Parent"
 
 interface ChildrenProps extends Omit<Props, "children"> {
@@ -128,7 +130,7 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
   const [forceDisable, setForceDisable] = useState(disabled)
   const [isLoading, setIsLoading] = useState(false)
   const [hasBlockingErrors, setHasBlockingErrors] = useState(false)
-  const { sdkClient } = useCommerceLayer()
+  const { sdkClient, accessToken } = useCommerceLayer()
   const {
     paymentMethodContext: {
       currentPaymentMethodRef,
@@ -392,9 +394,21 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
       // runs (#940). Send it first — the app may leave the checkout on this callback — and
       // once per order: the ref holds off a second run before the first has cleared the flag.
       walletSavedRef.current = placedOrder.id
-      void savePaymentSourceToCustomerWallet(sdk, placedOrder)
+      // A subscription also needs the card in the wallet and on the subscription (#1017).
+      void markSubscriptionCardForWallet({
+        sdk,
+        order: placedOrder,
+        paymentType,
+        accessToken,
+        currentCustomerPaymentSourceId,
+      })
         .catch(() => undefined)
-        .then(report)
+        .then(() => savePaymentSourceToCustomerWallet(sdk, placedOrder))
+        .catch(() => undefined)
+        .then(() => {
+          void updateOrderSubscriptionCustomerPaymentSource(placedOrder, paymentType, sdk)
+          report()
+        })
     }
   }, [order?.id, order?.payment_status, order?.status, paymentType != null])
   useEffect(() => {

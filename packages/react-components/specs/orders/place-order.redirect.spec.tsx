@@ -25,6 +25,10 @@ const ordersRetrieve = vi
   .mockResolvedValue({ id: "order-1", status: "pending", payment_status: "authorized" })
 
 const ordersUpdate = vi.fn().mockResolvedValue({ id: "order-1", status: "placed" })
+const customerPaymentSourcesList = vi.fn().mockResolvedValue([])
+const orderSubscriptionsUpdate = vi.fn().mockResolvedValue({})
+const guestToken = vi.hoisted(() => ({ isGuestToken: vi.fn(() => true) }))
+vi.mock("#utils/isGuestToken", () => guestToken)
 
 vi.mock("@commercelayer/core-components", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@commercelayer/core-components")>()
@@ -34,6 +38,13 @@ vi.mock("@commercelayer/core-components", async (importOriginal) => {
       orders: {
         retrieve: (...args: unknown[]) => ordersRetrieve(...args),
         update: (...args: unknown[]) => ordersUpdate(...args),
+      },
+      customer_payment_sources: {
+        list: (...args: unknown[]) => customerPaymentSourcesList(...args),
+        relationship: (id: string) => ({ id, type: "customer_payment_sources" }),
+      },
+      order_subscriptions: {
+        update: (...args: unknown[]) => orderSubscriptionsUpdate(...args),
       },
     }),
   }
@@ -1136,6 +1147,47 @@ describe("an Adyen order published placed and authorized", () => {
     expect(ordersUpdate).not.toHaveBeenCalled()
   })
 
+  // #1017: placed on `_authorize`, a subscription order still needs its card in the wallet
+  // and on the subscription, or the subscription cannot renew.
+  it("saves a subscription order's card and links it to the subscription", async () => {
+    guestToken.isGuestToken.mockReturnValueOnce(false)
+    const order = Object.assign(placedAdyenOrder(), {
+      line_items: [{ id: "li-1", frequency: "monthly" }],
+      subscription_created_at: "2026-01-01T00:00:00Z",
+    })
+    const withSubscription = {
+      ...order,
+      payment_source_details: { payment_method_id: "pm-1" },
+      order_subscription: { id: "os-1" },
+    }
+    // Once each, so nothing leaks into the next test: the check, then the link.
+    ordersRetrieve.mockResolvedValueOnce(withSubscription).mockResolvedValueOnce(withSubscription)
+    customerPaymentSourcesList.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "cps-1" }])
+    const onClick = vi.fn()
+
+    render(
+      <Harness
+        order={order}
+        paymentType="adyen_payments"
+        options={{}}
+        setPlaceOrder={placeOrderSpy()}
+        setPaymentSource={vi.fn()}
+        onClick={onClick}
+      />
+    )
+
+    await waitFor(() => {
+      expect(onClick).toHaveBeenCalledWith(expect.objectContaining({ placed: true }))
+    })
+    expect(ordersUpdate).toHaveBeenCalledWith({ id: "order-1", [WALLET]: true })
+    await waitFor(() => {
+      expect(orderSubscriptionsUpdate).toHaveBeenCalledWith({
+        id: "os-1",
+        customer_payment_source: { id: "cps-1", type: "customer_payment_sources" },
+      })
+    })
+  })
+
   it("sends the flag once when the effect runs again for the same order", async () => {
     localStorage.setItem(WALLET, "order-1")
     // Held, so a second run lands before the first has cleared the flag.
@@ -1171,6 +1223,8 @@ describe("an Adyen order published placed and authorized", () => {
         onClick={onClick}
       />
     )
+    // The flag goes out after the subscription check (#1017), a tick later than the render.
+    await vi.waitFor(() => expect(ordersUpdate).toHaveBeenCalled())
     release()
     await settle()
 
