@@ -73,8 +73,9 @@ const validateFormFields: ValidateFormFields = (fields, required, resourceType) 
   Array.from(fields).forEach((element) => {
     if (!isFormField(element)) return
     const v = element
-    const isTick = "checked" in v
-    const val = isTick || (v.value === "on" ? false : v.value)
+    // Not `"checked" in v`: every <input> has `checked`, so text fields were read as `true` (#966).
+    const isTick = v instanceof HTMLInputElement && (v.type === "checkbox" || v.type === "radio")
+    const val = isTick ? v.checked : v.value === "on" ? false : v.value
     const attrName = v.getAttribute("name")
     if ((attrName && required.includes(attrName)) || v.required) {
       const error = validateValue(val, v.name, v.type, resourceType)
