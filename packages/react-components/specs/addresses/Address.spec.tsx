@@ -1,5 +1,5 @@
 import type { Address as AddressType } from "@commercelayer/sdk"
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import Address from "#components/addresses/Address"
 import AddressContext, { defaultAddressContext } from "#context/AddressContext"
 import BillingAddressContext from "#context/BillingAddressContext"
@@ -185,6 +185,43 @@ describe("Address", () => {
     )
     // Address with US country code is filtered out when lock is DE
     expect(screen.queryAllByTestId("address-child")).toHaveLength(0)
+  })
+
+  // #965: the preselect stores an index into the full list, but the cards were indexed
+  // after the country-lock filter, so another card was highlighted.
+  describe("with a country lock that filters some addresses out", () => {
+    const at = (id: string, country_code: string) =>
+      ({ ...mockAddress, id, reference: `cust-${id}`, country_code }) as AddressType
+    const ADDRESSES = [at("A", "FR"), at("B", "IT"), at("C", "IT"), at("D", "IT")]
+    const LOCKED = {
+      order: { order: { id: "ord-1", shipping_country_code_lock: "IT" } },
+      shipping: { setShippingAddress: mockSetShippingAddress, shippingCustomerAddressId: "cust-C" },
+    }
+    const selectedCards = () =>
+      screen
+        .getAllByTestId("address-child")
+        .map((el, i) => (el.parentElement?.className.includes("selected") ? i : -1))
+        .filter((i) => i >= 0)
+
+    it("highlights the preselected address", async () => {
+      renderAddress({ addresses: ADDRESSES }, LOCKED)
+
+      // Rendered B, C, D: C is the second card.
+      await waitFor(() => expect(selectedCards()).toEqual([1]))
+      expect(mockSetShippingAddress).toHaveBeenCalledWith("C", { customerAddressId: "cust-C" })
+    })
+
+    it("highlights the card the shopper clicks", async () => {
+      renderAddress({ addresses: ADDRESSES }, LOCKED)
+      await waitFor(() => expect(selectedCards()).toEqual([1]))
+
+      await act(async () => {
+        fireEvent.click(screen.getAllByTestId("address-child")[2].parentElement as HTMLElement)
+      })
+
+      expect(selectedCards()).toEqual([2])
+      expect(mockSetShippingAddress).toHaveBeenLastCalledWith("D", { customerAddressId: "cust-D" })
+    })
   })
 
   it("clears addresses when deselect=true", async () => {
