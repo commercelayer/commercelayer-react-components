@@ -1,4 +1,9 @@
 import type { getSdk } from "@commercelayer/core-components"
+import type { Order } from "@commercelayer/sdk"
+import type { PaymentResource } from "#reducers/PaymentMethodReducer"
+import { hasSubscriptions } from "#utils/hasSubscriptions"
+import { isGuestToken } from "#utils/isGuestToken"
+import { getPaymentSourceToken } from "#utils/updateOrderSubscriptionCustomerPaymentSource"
 import {
   getSaveBillingAddressToAddressBook,
   getSavePaymentSourceToCustomerWallet,
@@ -58,4 +63,59 @@ export async function savePaymentSourceToCustomerWallet(
     _save_payment_source_to_customer_wallet: true,
   })
   setCustomerOrderParam("_save_payment_source_to_customer_wallet", "false")
+}
+
+/**
+ * A subscription renews off a card in the customer's wallet, so a signed-in customer's order
+ * with subscriptions saves the card it pays with, unless it already pays with a saved one.
+ */
+export function subscriptionNeedsWalletCard(
+  order: Order,
+  accessToken: string | undefined,
+  currentCustomerPaymentSourceId: string | null | undefined
+): boolean {
+  return (
+    hasSubscriptions(order) &&
+    accessToken != null &&
+    !isGuestToken(accessToken) &&
+    currentCustomerPaymentSourceId == null
+  )
+}
+
+/**
+ * Sets the wallet flag for a subscription order found already placed, so the
+ * `savePaymentSourceToCustomerWallet` that follows saves the card (#1017). Unlike the place
+ * path, this can run on every pass over the placed order — a reload of the return page —
+ * so it first asks the API whether that card is in the wallet already, and clears the flag
+ * if so. Without a token to look up it cannot tell, and sets it like the place path.
+ */
+export async function markSubscriptionCardForWallet({
+  sdk,
+  order,
+  paymentType,
+  accessToken,
+  currentCustomerPaymentSourceId,
+}: {
+  sdk: ReturnType<typeof getSdk>
+  order: Order
+  paymentType: PaymentResource | undefined
+  accessToken: string | undefined
+  currentCustomerPaymentSourceId: string | null | undefined
+}): Promise<void> {
+  if (!subscriptionNeedsWalletCard(order, accessToken, currentCustomerPaymentSourceId)) return
+  const withSource = await sdk.orders.retrieve(order.id, { include: ["payment_source"] })
+  const token = getPaymentSourceToken(withSource, paymentType)
+  if (token != null) {
+    const saved = await sdk.customer_payment_sources.list({
+      filters: { payment_source_token_eq: token },
+      pageSize: 1,
+    })
+    // Cleared, not just left alone: the place path may have set it before `_place` was
+    // refused, and sending it for a card already saved would save it twice.
+    if (saved.length > 0) {
+      setCustomerOrderParam("_save_payment_source_to_customer_wallet", "false")
+      return
+    }
+  }
+  setCustomerOrderParam("_save_payment_source_to_customer_wallet", "true")
 }
