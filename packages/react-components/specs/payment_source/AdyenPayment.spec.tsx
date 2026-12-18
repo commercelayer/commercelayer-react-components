@@ -1013,3 +1013,74 @@ describe("AdyenPayment shows the same placeholder as the other gateways", () => 
     expect(screen.queryByTestId("payment-skeleton")).toBeNull()
   })
 })
+
+// #967: a 14_006 from `_authorize` resubmitted with no limit and without awaiting it, so a
+// repeated 14_006 looped and the Drop-in was resolved with `resultCode: undefined`.
+describe("AdyenPayment retries a 14_006 once", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    adyen.captured.options = null
+  })
+
+  async function submitCard(authorizeResponses: unknown[]) {
+    const queue = [...authorizeResponses]
+    // biome-ignore lint/suspicious/noExplicitAny: test cast
+    const setPaymentSource = vi.fn(async ({ attributes }: any) => {
+      if (attributes?._authorize) return { ...PAYMENT_SOURCE, payment_response: queue.shift() }
+      return { ...PAYMENT_SOURCE, payment_response: {} }
+    })
+    const setPaymentMethodErrors = vi.fn()
+    await act(async () => {
+      render(
+        <Providers
+          setPaymentSource={setPaymentSource}
+          updateOrder={vi.fn()}
+          setPaymentMethodErrors={setPaymentMethodErrors}
+        >
+          <AdyenPayment clientKey="test_CLIENTKEY" />
+        </Providers>
+      )
+    })
+    await flush()
+    const actions = { resolve: vi.fn(), reject: vi.fn() }
+    await act(async () => {
+      adyen.captured.options.onSubmit(
+        { data: { paymentMethod: { type: "scheme" } }, isValid: true },
+        { mount: vi.fn() },
+        actions
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    await flush()
+    const authorizeCalls = setPaymentSource.mock.calls.filter(
+      // biome-ignore lint/suspicious/noExplicitAny: test cast
+      ([params]: any[]) => params?.attributes?._authorize
+    )
+    return { actions, authorizeCalls, setPaymentMethodErrors }
+  }
+
+  const DECLINED_14_006 = { errorType: "validation", errorCode: "14_006", message: "Invalid" }
+
+  it("hands the Drop-in the result of the retry", async () => {
+    const { actions, authorizeCalls } = await submitCard([
+      DECLINED_14_006,
+      { resultCode: "Authorised" },
+    ])
+
+    expect(authorizeCalls).toHaveLength(2)
+    expect(actions.resolve).toHaveBeenCalledWith({ resultCode: "Authorised" })
+  })
+
+  it("stops after one retry and reports the error", async () => {
+    const { authorizeCalls, setPaymentMethodErrors } = await submitCard([
+      DECLINED_14_006,
+      DECLINED_14_006,
+      DECLINED_14_006,
+    ])
+
+    expect(authorizeCalls).toHaveLength(2)
+    expect(setPaymentMethodErrors).toHaveBeenCalledWith([
+      expect.objectContaining({ message: "Invalid" }),
+    ])
+  })
+})
