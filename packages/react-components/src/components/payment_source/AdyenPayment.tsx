@@ -370,7 +370,9 @@ export function AdyenPayment({
   }
   const onSubmit = async (
     state: SubmitData,
-    component: UIElement<UIElementProps>
+    component: UIElement<UIElementProps>,
+    /** Set on the one retry a 14_006 earns, so a repeated 14_006 cannot loop (#967). */
+    retried = false
   ): Promise<
     CheckoutAdvancedFlowResponse & {
       paymentMethodType?: string
@@ -631,8 +633,9 @@ export function AdyenPayment({
       if (errorType) {
         // @ts-expect-error no type
         const errorCode = res?.payment_response?.errorCode
-        if (errorCode === "14_006") {
-          onSubmit(state, component)
+        if (errorCode === "14_006" && !retried) {
+          // Retried once, and its result is the one the Drop-in gets.
+          return await onSubmit(state, component, true)
         } else {
           // @ts-expect-error no type
           const message = res?.payment_response?.message
