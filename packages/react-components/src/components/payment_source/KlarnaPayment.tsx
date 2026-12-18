@@ -78,10 +78,12 @@ export default function KlarnaPayment({
       setKlarna(window.Klarna)
     }
   }, [loaded])
+  // `?? []`: a source with no `payment_methods` threw "undefined is not iterable" (#969).
+  // @ts-expect-error no type
+  const [first] = paymentSource?.payment_methods ?? []
+  const category: string | undefined = first?.identifier
   const handleClick = (kl: any, props: any): void => {
-    // @ts-expect-error no type
-    const [first] = paymentSource?.payment_methods || undefined
-    const paymentMethodCategories = first?.identifier
+    const paymentMethodCategories = category
     const billingAddress = {
       given_name: order?.billing_address?.first_name,
       family_name: order?.billing_address?.last_name,
@@ -155,17 +157,18 @@ export default function KlarnaPayment({
       setPaymentRef({ ref: { current: null } })
     }
   }, [paymentSource, currentPaymentMethodType, loaded, klarna, setPaymentRef])
-  if (klarna && clientToken) {
-    // @ts-expect-error no type
-    const [first] = paymentSource?.payment_methods || undefined
+  // In an effect, not the render body: every context update reloaded the widget and dropped
+  // what the shopper had entered (#969).
+  useEffect(() => {
+    if (!klarna || !clientToken) return
     klarna.Payments.init({
       client_token: clientToken,
     })
     klarna.Payments.load({
       container: "#klarna-payments-container",
-      payment_method_category: first?.identifier,
+      payment_method_category: category,
     })
-  }
+  }, [klarna, clientToken, category])
   return (
     <form ref={ref}>
       <div className={containerClassName} {...divProps}>
