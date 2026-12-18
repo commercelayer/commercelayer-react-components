@@ -22,6 +22,7 @@ const adyen = vi.hoisted(() => ({
   dropinMount: vi.fn(),
   dropinRemove: vi.fn(),
   dropinSubmit: vi.fn(),
+  dropinHandleAction: vi.fn(),
   // The Core configuration the component builds, so tests can invoke the real
   // `onSubmit` handler it installs.
   // biome-ignore lint/suspicious/noExplicitAny: test cast
@@ -52,7 +53,9 @@ vi.mock("@adyen/adyen-web/auto", () => ({
     unmount(): this {
       return this
     }
-    handleAction(): void {}
+    handleAction(action: unknown): void {
+      adyen.dropinHandleAction(action)
+    }
   },
 }))
 
@@ -143,7 +146,12 @@ function Providers({
       >
         <CustomerContext.Provider value={{}}>
           <PlaceOrderContext.Provider
-            value={{ ...defaultPlaceOrderContext, status: placeOrderStatus, placeOrderButtonRef }}
+            value={{
+              ...defaultPlaceOrderContext,
+              _isProvided: true,
+              status: placeOrderStatus,
+              placeOrderButtonRef,
+            }}
           >
             <PaymentMethodContext.Provider value={paymentMethodCtx}>
               {children}
@@ -1082,5 +1090,75 @@ describe("AdyenPayment retries a 14_006 once", () => {
     expect(setPaymentMethodErrors).toHaveBeenCalledWith([
       expect.objectContaining({ message: "Invalid" }),
     ])
+  })
+})
+
+// MB Way and BLIK answer `_authorize` with Pending + an `await` action: the shopper confirms on
+// their phone and the AUTHORISATION webhook settles the payment. Handing the action to the
+// Drop-in without placing left the order pending and editable once the tab was closed.
+describe("AdyenPayment places a Pending await the shopper completes off the page", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    adyen.captured.options = null
+  })
+
+  async function submitWith(paymentResponse: unknown) {
+    // biome-ignore lint/suspicious/noExplicitAny: test cast
+    const setPaymentSource = vi.fn(async ({ attributes }: any) => {
+      if (attributes?._authorize) return { ...PAYMENT_SOURCE, payment_response: paymentResponse }
+      return { ...PAYMENT_SOURCE, payment_response: {} }
+    })
+    const button = document.createElement("button")
+    const click = vi.spyOn(button, "click").mockImplementation(() => {})
+    await act(async () => {
+      render(
+        <Providers
+          setPaymentSource={setPaymentSource}
+          updateOrder={vi.fn()}
+          placeOrderButtonRef={{ current: button }}
+        >
+          <AdyenPayment clientKey="test_CLIENTKEY" />
+        </Providers>
+      )
+    })
+    await flush()
+    const actions = { resolve: vi.fn(), reject: vi.fn() }
+    await act(async () => {
+      adyen.captured.options.onSubmit(
+        { data: { paymentMethod: { type: "mbway" } }, isValid: true },
+        { mount: vi.fn() },
+        actions
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    await flush()
+    return { actions, click }
+  }
+
+  it("places the order for an await with nothing to open (MB Way, BLIK)", async () => {
+    const { actions, click } = await submitWith({
+      resultCode: "Pending",
+      action: { type: "await", paymentMethodType: "mbway", paymentData: "x" },
+    })
+
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(adyen.dropinHandleAction).not.toHaveBeenCalled()
+    expect(actions.resolve).toHaveBeenCalledWith({ resultCode: "Pending" })
+  })
+
+  it("leaves an await with a url to the Drop-in (UPI Intent)", async () => {
+    const action = { type: "await", paymentMethodType: "upi_intent", url: "gpay://upi/pay" }
+    const { click } = await submitWith({ resultCode: "Pending", action })
+
+    expect(click).not.toHaveBeenCalled()
+    expect(adyen.dropinHandleAction).toHaveBeenCalledWith(action)
+  })
+
+  it("leaves a QR code to the Drop-in (UPI QR)", async () => {
+    const action = { type: "qrCode", paymentMethodType: "upi_qr", qrCodeData: "upi://pay" }
+    const { click } = await submitWith({ resultCode: "Pending", action })
+
+    expect(click).not.toHaveBeenCalled()
+    expect(adyen.dropinHandleAction).toHaveBeenCalledWith(action)
   })
 })
