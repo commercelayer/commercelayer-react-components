@@ -59,16 +59,31 @@ describe("validateFormFields", () => {
     expect(errors[0]).toMatchObject({ field: "notes", resource: "addresses" })
   })
 
-  // Not a consequence of the narrowing above: `isTick` is `"checked" in v`, and
-  // `checked` sits on HTMLInputElement.prototype, so it is true for every input,
-  // not just checkboxes — every <input> is therefore collected as `true` rather
-  // than as its value. Pinned here as the current behaviour, not endorsed.
-  it("collects any input as `true`, whatever its value (pre-existing)", () => {
+  // #966: `"checked" in v` was true for every input, so text fields were collected as `true`.
+  it("collects a text input as its value", () => {
     const fields = formWith(`<input name="first_name" value="Bruce" />`)
 
     const { values } = validateFormFields(fields, [], "addresses")
 
-    expect(values).toMatchObject({ first_name: true })
+    expect(values).toMatchObject({ first_name: "Bruce" })
+  })
+
+  it("collects a checkbox as whether it is checked", () => {
+    const fields = formWith(
+      `<input type="checkbox" name="on" checked /><input type="checkbox" name="off" />`
+    )
+
+    const { values } = validateFormFields(fields, [], "addresses")
+
+    expect(values).toMatchObject({ on: true, off: false })
+  })
+
+  it("reports a required text input left empty", () => {
+    const fields = formWith(`<input name="balanceCents" value="" />`)
+
+    const { errors } = validateFormFields(fields, ["balanceCents"], "gift_cards")
+
+    expect(errors).toHaveLength(1)
   })
 })
 
