@@ -105,6 +105,8 @@ export function useCustomerProviderValue({
     return jwt(accessToken).owner?.id
   }, [accessToken])
   const guestToken = accessToken ? (isGuest == null ? isGuestToken(accessToken) : isGuest) : isGuest
+  const customerLoadRef = useRef<string | null>(null)
+  const addressesLoadRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (!accessToken || guestToken) {
@@ -134,27 +136,44 @@ export function useCustomerProviderValue({
     }
 
     void (async () => {
-      if (state.customers == null) {
-        const customerInfo = await coreGetCustomerInfo({ accessToken, interceptors, customerId })
-        setState((previousState) => ({
-          ...previousState,
-          customers: customerInfo.customer,
-          customerEmail: customerInfo.customerEmail,
-        }))
+      // The effect re-runs on every `include`, `includeLoaded` and `order` change, several
+      // times before the first response lands: the refs hold off a second request for the
+      // same customer while one is in flight or done (#964). A failed one can run again.
+      const customerKey = `${accessToken}:${customerId}`
+      if (state.customers == null && customerLoadRef.current !== customerKey) {
+        customerLoadRef.current = customerKey
+        try {
+          const customerInfo = await coreGetCustomerInfo({ accessToken, interceptors, customerId })
+          setState((previousState) => ({
+            ...previousState,
+            customers: customerInfo.customer,
+            customerEmail: customerInfo.customerEmail,
+          }))
+        } catch (error) {
+          customerLoadRef.current = null
+          throw error
+        }
       }
 
-      if (state.addresses == null) {
-        const addresses = await coreGetCustomerAddresses({
-          accessToken,
-          interceptors,
-          isOrderAvailable: withoutIncludes != null,
-          pageSize,
-        })
+      const addressesKey = `${customerKey}:${pageSize}:${withoutIncludes != null}`
+      if (state.addresses == null && addressesLoadRef.current !== addressesKey) {
+        addressesLoadRef.current = addressesKey
+        try {
+          const addresses = await coreGetCustomerAddresses({
+            accessToken,
+            interceptors,
+            isOrderAvailable: withoutIncludes != null,
+            pageSize,
+          })
 
-        setState((previousState) => ({
-          ...previousState,
-          addresses,
-        }))
+          setState((previousState) => ({
+            ...previousState,
+            addresses,
+          }))
+        } catch (error) {
+          addressesLoadRef.current = null
+          throw error
+        }
       }
 
       const paymentSources = coreGetCustomerPaymentSources({ order })
