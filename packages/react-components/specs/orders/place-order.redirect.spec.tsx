@@ -10,7 +10,7 @@
  */
 import { render, waitFor } from "@testing-library/react"
 import { type ReactNode, useRef, useState } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { PlaceOrderButton } from "#components/orders/PlaceOrderButton"
 import CommerceLayerContext from "#context/CommerceLayerContext"
 import CustomerContext from "#context/CustomerContext"
@@ -576,6 +576,73 @@ describe("place order on redirect return", () => {
 
     await waitFor(() => expect(onsubmit).toHaveBeenCalled())
     await waitFor(() => expect(setPlaceOrder).toHaveBeenCalled())
+  })
+
+  // #968: a `processing` intent was polled once a second forever, and the timer outlived
+  // the button.
+  describe("Stripe return with a processing intent", () => {
+    function renderStripeReturn(setPlaceOrder = placeOrderSpy()) {
+      const order = makeOrder(undefined)
+      order.payment_method.payment_source_type = "stripe_payments"
+      order.payment_source = { id: "ps-1", type: "stripe_payments", publishable_key: "pk_test" }
+      return render(
+        <Harness
+          order={order}
+          paymentType="stripe_payments"
+          options={{ stripe: { paymentIntentClientSecret: "pi_secret" } }}
+          setPlaceOrder={setPlaceOrder}
+          setPaymentSource={vi.fn().mockResolvedValue({ id: "ps-1", type: "stripe_payments" })}
+          paymentSource={{ id: "ps-1", type: "stripe_payments" }}
+        />
+      )
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("places the order once the intent turns valid", async () => {
+      const { checkPaymentIntent } = await import("#utils/stripe/retrievePaymentIntent")
+      vi.mocked(checkPaymentIntent)
+        .mockResolvedValueOnce({ status: "processing" })
+        .mockResolvedValueOnce({ status: "processing" })
+      vi.useFakeTimers()
+      const setPlaceOrder = placeOrderSpy()
+      renderStripeReturn(setPlaceOrder)
+
+      await vi.advanceTimersByTimeAsync(2500)
+      vi.useRealTimers()
+
+      await waitFor(() => expect(setPlaceOrder).toHaveBeenCalled())
+      expect(checkPaymentIntent).toHaveBeenCalledTimes(3)
+    })
+
+    it("stops polling after a minute", async () => {
+      const { checkPaymentIntent } = await import("#utils/stripe/retrievePaymentIntent")
+      vi.mocked(checkPaymentIntent).mockResolvedValue({ status: "processing" })
+      vi.useFakeTimers()
+      renderStripeReturn()
+
+      await vi.advanceTimersByTimeAsync(120_000)
+
+      expect(checkPaymentIntent).toHaveBeenCalledTimes(60)
+      vi.mocked(checkPaymentIntent).mockResolvedValue({ status: "valid" })
+    })
+
+    it("stops polling when the button unmounts", async () => {
+      const { checkPaymentIntent } = await import("#utils/stripe/retrievePaymentIntent")
+      vi.mocked(checkPaymentIntent).mockResolvedValue({ status: "processing" })
+      vi.useFakeTimers()
+      const { unmount } = renderStripeReturn()
+      await vi.advanceTimersByTimeAsync(2500)
+      const calls = vi.mocked(checkPaymentIntent).mock.calls.length
+
+      unmount()
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      expect(checkPaymentIntent).toHaveBeenCalledTimes(calls)
+      vi.mocked(checkPaymentIntent).mockResolvedValue({ status: "valid" })
+    })
   })
 
   it("the normal flow still lets the widget validate the payment", async () => {

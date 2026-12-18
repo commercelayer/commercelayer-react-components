@@ -71,6 +71,9 @@ function remainingAmountIsCovered(paymentSource: unknown): boolean {
   return remaining?.value == null || remaining.value === 0
 }
 
+/** How many times a Stripe return polls a `processing` payment intent, once a second. */
+const STRIPE_PROCESSING_MAX_ATTEMPTS = 60
+
 export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
   const ref = useRef(null)
   // Set once the Stripe intent on the return url turns out unpaid. That url keeps the client
@@ -78,6 +81,9 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
   // return from the redirect: it skipped the widget and asked the API to place an order
   // nobody had paid for, so the shopper could not pay again without a clean url.
   const stripeReturnUnpaidRef = useRef(false)
+  // The latest `handleClick`, for the Stripe poll: a timer started on an earlier render would
+  // otherwise place the order with that render's closure (#968).
+  const handleClickRef = useRef<() => Promise<void>>(async () => undefined)
   /**
    * The order state we already fired one automatic place attempt for, as
    * `<order id>:<payment status>:<result code>`. Keyed on the state and not on
@@ -242,20 +248,28 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
       const publicApiKey = order?.payment_source?.publishable_key
       const paymentIntentClientSecret = options?.stripe?.paymentIntentClientSecret
 
+      // A delayed-notification method can stay `processing` for days: poll for a minute at
+      // most, and stop when the button unmounts (#968). The button then waits for a click.
+      let cancelled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let attempts = 0
       const getPaymentIntent = async (): Promise<void> => {
+        attempts++
         const paymentIntentResult = await checkPaymentIntent({
           publicApiKey,
           paymentIntentClientSecret,
         })
+        if (cancelled) return
         switch (paymentIntentResult.status) {
           case "valid":
-            handleClick()
+            handleClickRef.current()
             break
           case "processing":
-            // Set a timeout to check the payment intent status again
-            setTimeout(() => {
-              getPaymentIntent()
-            }, 1000)
+            if (attempts < STRIPE_PROCESSING_MAX_ATTEMPTS) {
+              timer = setTimeout(() => {
+                getPaymentIntent()
+              }, 1000)
+            }
             break
           case "invalid":
             stripeReturnUnpaidRef.current = true
@@ -271,6 +285,10 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
         }
       }
       getPaymentIntent()
+      return () => {
+        cancelled = true
+        clearTimeout(timer)
+      }
     }
   }, [
     options?.stripe?.paymentIntentClientSecret != null,
@@ -772,6 +790,7 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
       placeInFlightRef.current = null
     }
   }
+  handleClickRef.current = handleClick
   const disabledButton = disabled !== undefined ? disabled : notPermitted
   const labelButton = isLoading ? loadingLabel : typeof label === "function" ? label() : label
   const parentProps = {
