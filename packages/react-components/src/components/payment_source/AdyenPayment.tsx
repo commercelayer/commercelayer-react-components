@@ -581,7 +581,12 @@ export function AdyenPayment({
       const action = res?.payment_response?.action
       // @ts-expect-error no type
       const resultCode = res?.payment_response?.resultCode
-      if (action != null) {
+      // Pending + an `await` with no `url` (MB Way on the web, BLIK): the shopper confirms on
+      // their phone, not on this page, and the AUTHORISATION webhook settles the payment. Place
+      // it like any other Pending, or closing the tab leaves the order pending and editable.
+      // With a `url` (UPI Intent, MB Way App2App) the page must still open the app first.
+      const awaitsOffPage = resultCode === "Pending" && action?.type === "await" && !action.url
+      if (action != null && !awaitsOffPage) {
         return {
           resultCode,
           action,
