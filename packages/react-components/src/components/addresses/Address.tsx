@@ -132,13 +132,16 @@ export function Address(props: Props): JSX.Element {
     typeof children === "function"
       ? []
       : items
-          .filter((address) => {
+          // Indexed before filtering: `selected` is an index into `items`, set by the
+          // preselect above, so a card must keep its index there (#965).
+          .map((address, k) => ({ address, k }))
+          .filter(({ address }) => {
             if (setShippingAddress && countryLock && countryLock !== address.country_code) {
               return false
             }
             return true
           })
-          .map((address, k) => {
+          .map(({ address, k }) => {
             const addressProps = {
               address,
             }
