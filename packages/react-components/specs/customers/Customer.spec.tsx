@@ -252,6 +252,59 @@ describe("Customer (standalone)", () => {
   })
 })
 
+// #964: the loader re-runs on every include and order change, several times before the first
+// response lands, and each run sent the same requests again.
+describe("Customer (standalone) loads the customer once at mount", () => {
+  function tree(order: Record<string, unknown>) {
+    return (
+      // biome-ignore lint/suspicious/noExplicitAny: test provider cast
+      <CommerceLayerContext.Provider value={{ accessToken: VALID_TOKEN } as any}>
+        <OrderContext.Provider
+          // biome-ignore lint/suspicious/noExplicitAny: test provider cast
+          value={{ ...defaultOrderContext, addResourceToInclude: vi.fn(), ...order } as any}
+        >
+          <Customer>
+            <ContextProbe />
+          </Customer>
+        </OrderContext.Provider>
+      </CommerceLayerContext.Provider>
+    )
+  }
+
+  it("sends one customer and one addresses request while the order settles", async () => {
+    let release!: () => void
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    core.getCustomerInfo.mockImplementation(async () => {
+      await held
+      return CUSTOMER_INFO
+    })
+    core.getCustomerAddresses.mockImplementation(async () => {
+      await held
+      return MOCK_ADDRESSES
+    })
+
+    const { rerender } = render(tree({ include: ["line_items"] }))
+    rerender(tree({ include: ["line_items", "available_customer_payment_sources"] }))
+    rerender(
+      tree({
+        include: ["line_items", "available_customer_payment_sources"],
+        order: { id: "order-1" },
+      })
+    )
+    await act(async () => {
+      release()
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId("customer-email").textContent).toBe("user@example.com")
+    })
+    expect(core.getCustomerInfo).toHaveBeenCalledTimes(1)
+    expect(core.getCustomerAddresses).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe("Customer (standalone) order refresh", () => {
   it("refreshes the order from OrderContext when the customer is saved", async () => {
     core.saveCustomerUser.mockResolvedValue(undefined)
