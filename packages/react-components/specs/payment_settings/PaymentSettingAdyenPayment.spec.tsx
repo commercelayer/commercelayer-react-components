@@ -8,7 +8,10 @@ import { act, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { PaymentSetting } from "#components/payment_settings/PaymentSetting"
-import { PaymentSettingAdyenPayment } from "#components/payment_settings/PaymentSettingAdyenPayment"
+import {
+  type AdyenPaymentMethod,
+  PaymentSettingAdyenPayment,
+} from "#components/payment_settings/PaymentSettingAdyenPayment"
 import { PaymentSettingRadioButton } from "#components/payment_settings/PaymentSettingRadioButton"
 import CommerceLayerContext from "#context/CommerceLayerContext"
 import OrderContext, { defaultOrderContext } from "#context/OrderContext"
@@ -242,6 +245,7 @@ describe("<PaymentSettingAdyenPayment> mounting", () => {
       "klarna",
       "klarna_account",
       "klarna_paynow",
+      "affirm",
     ])
   })
 
@@ -787,6 +791,99 @@ describe("Klarna, which takes the card's route", () => {
     // the navigation, and the order stays marked as collecting until it does.
     await mounted()
     await select({ type: "klarna", isValid: true })
+
+    const submit = hostSubmit()
+    await act(async () => {
+      void submit?.()
+      await Promise.resolve()
+    })
+
+    expect(adyen.dropinSubmit).toHaveBeenCalledTimes(1)
+    expect(isCollecting("order-1")).toBe(true)
+  })
+})
+
+describe("Affirm, which takes Klarna's route once its form is hidden", () => {
+  async function select(component: { type: string; isValid?: boolean }): Promise<void> {
+    await act(async () => {
+      adyen.captured.dropinOptions.onSelect(component)
+    })
+  }
+
+  async function mounted(paymentMethods?: AdyenPaymentMethod[]): Promise<void> {
+    render(
+      <Wrapper currentOrder={order()}>
+        <PaymentSetting>
+          <PaymentSettingRadioButton data-testid="radio" />
+          <PaymentSettingAdyenPayment paymentMethods={paymentMethods} containerClassName="dropin" />
+        </PaymentSetting>
+      </Wrapper>
+    )
+    await waitFor(() => {
+      expect(adyen.dropinMount).toHaveBeenCalled()
+    })
+  }
+
+  it("offers Adyen's Affirm tx-variant when asked for Affirm", async () => {
+    await mounted(["affirm"])
+    expect(adyen.captured.options.allowPaymentMethods).toEqual(["affirm"])
+  })
+
+  it("hides every fieldset of the form, so the Adyen Session's details are the ones paid with", async () => {
+    // Affirm's form asks for the shopper's details and addresses, and adyen-web
+    // prefills none of them from the session. Commerce Layer already sends them
+    // there, built from the order, so a visible form would only collect them a
+    // second time, possibly different.
+    await mounted(["affirm"])
+    expect(adyen.captured.dropinOptions.paymentMethodsConfiguration.affirm).toEqual({
+      visibility: {
+        personalDetails: "hidden",
+        billingAddress: "hidden",
+        deliveryAddress: "hidden",
+      },
+    })
+  })
+
+  it("leaves Adyen's own button off, so ours is the one that pays", async () => {
+    await mounted(["affirm"])
+    expect(adyen.captured.options.showPayButton).toBe(false)
+    expect(adyen.captured.dropinOptions.paymentMethodsConfiguration.affirm).not.toHaveProperty(
+      "showPayButton"
+    )
+  })
+
+  it("configures nothing for Affirm when it is not on offer", async () => {
+    await mounted(["card", "klarna"])
+    expect(adyen.captured.dropinOptions.paymentMethodsConfiguration).toBeUndefined()
+  })
+
+  it("keeps the place-order button as the collector when Affirm is open", async () => {
+    await mounted()
+    await select({ type: "affirm", isValid: true })
+    expect(getHandoffSnapshot("order-1").collection?.by).toBe("host")
+  })
+
+  it("becomes ready once its hidden form reports itself valid", async () => {
+    // The Drop-in calls `onSelect` before the component first renders, so its
+    // `isValid` can still be false there. The form's first `onChange`, on
+    // mount, is what settles it.
+    await mounted()
+    await select({ type: "affirm", isValid: false })
+    expect(hostCollection().isReady).toBe(false)
+
+    await act(async () => {
+      adyen.captured.options.onChange({ isValid: true })
+    })
+    expect(hostCollection().isReady).toBe(true)
+
+    // And back: returning to a half-typed card must not keep Affirm's answer.
+    await select({ type: "scheme", isValid: false })
+    expect(hostCollection().isReady).toBe(false)
+  })
+
+  it("is submitted by the place-order button, and waits out the redirect", async () => {
+    await mounted()
+    await select({ type: "affirm", isValid: true })
 
     const submit = hostSubmit()
     await act(async () => {
