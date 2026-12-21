@@ -472,11 +472,15 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
       }
     }
   }, [options?.checkoutCom?.session_id, order?.payment_source?.id, status])
+  // Also on `order?.id`: the shared place-order state is keyed by order, and the button
+  // usually mounts before the order is loaded, so the first registration lands under a
+  // local key that the payment components never read. Without it they never get the ref,
+  // and an Adyen payment authorized in the Drop-in never clicks this button to place.
   useEffect(() => {
     if (ref?.current != null && setButtonRef != null) {
       setButtonRef(ref)
     }
-  }, [ref?.current])
+  }, [ref?.current, order?.id])
   useEffect(() => {
     switch (status) {
       case "disabled":
@@ -636,7 +640,24 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
         options?.checkoutCom?.session_id ||
         (options?.stripe?.paymentIntentClientSecret && !stripeReturnUnpaidRef.current)
     )
-    if (currentPaymentMethodRef?.current?.onsubmit && !isReturningFromRedirect) {
+    /**
+     * <AdyenPayment> places an authorized or Pending payment by clicking this button
+     * from the Drop-in's `onSubmit`. Running the widget again from that click submitted
+     * the Drop-in a second time: a second `_authorize`, sent as the order was placed.
+     * Only when nothing is left to pay: after a partial gift card the source is
+     * authorized too, and the widget still has to take the rest.
+     */
+    const adyenAlreadyAuthorized =
+      paymentType === "adyen_payments" &&
+      currentPaymentStatus !== "partially_authorized" &&
+      isAdyenAuthorizedResultCode(
+        // @ts-expect-error no type
+        checkPaymentSource?.payment_response?.resultCode
+      ) &&
+      remainingAmountIsCovered(checkPaymentSource)
+    if (adyenAlreadyAuthorized) {
+      gatewayAuthorizedThisAttempt = true
+    } else if (currentPaymentMethodRef?.current?.onsubmit && !isReturningFromRedirect) {
       // Before the widget, which may redirect to the gateway: with an `auto_place` method
       // the backend can place the order before the shopper is back, and then nothing on the
       // return attempts a place that would send them (#904). A refused flag stays set, and

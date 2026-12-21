@@ -216,6 +216,13 @@ export function AdyenPayment({
   useEffect(() => {
     paymentSourceRef.current = paymentSource
   }, [paymentSource])
+  // Same closure problem for the place-order button: <PlaceOrderButton> registers its ref in
+  // the shared place-order state after mounting, usually after the Drop-in was built, so the
+  // captured value stayed undefined and an authorized payment never placed the order.
+  const placeOrderButtonRefLatest = useRef(placeOrderButtonRef)
+  useEffect(() => {
+    placeOrderButtonRefLatest.current = placeOrderButtonRef
+  }, [placeOrderButtonRef])
   // A replacement payment source is created empty and filled a moment later, so the id
   // alone is not enough to rebuild on: doing that yields a Drop-in with no payment
   // methods. Counting them gives the effect below something to wait for.
@@ -333,11 +340,12 @@ export function AdyenPayment({
         // and fires the integrator's `onClick`. (The Apple/Google Pay branch below
         // does call `setPlaceOrder` directly — express payments deliberately bypass
         // that logic.)
-        if (placeOrderButtonRef?.current != null) {
-          if (placeOrderButtonRef.current.disabled) {
-            placeOrderButtonRef.current.disabled = false
+        const placeOrderButton = placeOrderButtonRefLatest.current?.current
+        if (placeOrderButton != null) {
+          if (placeOrderButton.disabled) {
+            placeOrderButton.disabled = false
           }
-          placeOrderButtonRef.current.click()
+          placeOrderButton.click()
         }
         return {
           resultCode,
@@ -581,7 +589,12 @@ export function AdyenPayment({
       const action = res?.payment_response?.action
       // @ts-expect-error no type
       const resultCode = res?.payment_response?.resultCode
-      if (action != null) {
+      // Pending + an `await` with no `url` (MB Way on the web, BLIK): the shopper confirms on
+      // their phone, not on this page, and the AUTHORISATION webhook settles the payment. Place
+      // it like any other Pending, or closing the tab leaves the order pending and editable.
+      // With a `url` (UPI Intent, MB Way App2App) the page must still open the app first.
+      const awaitsOffPage = resultCode === "Pending" && action?.type === "await" && !action.url
+      if (action != null && !awaitsOffPage) {
         return {
           resultCode,
           action,
@@ -603,11 +616,12 @@ export function AdyenPayment({
         // NOTE: load-bearing, for the reason spelled out in `handleOnAdditionalDetails`
         // — the payment is already authorized and `.click()` on a disabled button
         // would silently drop the order.
-        if (placeOrderButtonRef?.current != null) {
-          if (placeOrderButtonRef.current.disabled) {
-            placeOrderButtonRef.current.disabled = false
+        const placeOrderButton = placeOrderButtonRefLatest.current?.current
+        if (placeOrderButton != null) {
+          if (placeOrderButton.disabled) {
+            placeOrderButton.disabled = false
           }
-          placeOrderButtonRef.current.click()
+          placeOrderButton.click()
         }
         return {
           resultCode,
