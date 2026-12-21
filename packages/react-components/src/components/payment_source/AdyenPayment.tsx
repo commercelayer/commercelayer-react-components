@@ -216,6 +216,13 @@ export function AdyenPayment({
   useEffect(() => {
     paymentSourceRef.current = paymentSource
   }, [paymentSource])
+  // Same closure problem for the place-order button: <PlaceOrderButton> registers its ref in
+  // the shared place-order state after mounting, usually after the Drop-in was built, so the
+  // captured value stayed undefined and an authorized payment never placed the order.
+  const placeOrderButtonRefLatest = useRef(placeOrderButtonRef)
+  useEffect(() => {
+    placeOrderButtonRefLatest.current = placeOrderButtonRef
+  }, [placeOrderButtonRef])
   // A replacement payment source is created empty and filled a moment later, so the id
   // alone is not enough to rebuild on: doing that yields a Drop-in with no payment
   // methods. Counting them gives the effect below something to wait for.
@@ -333,11 +340,12 @@ export function AdyenPayment({
         // and fires the integrator's `onClick`. (The Apple/Google Pay branch below
         // does call `setPlaceOrder` directly — express payments deliberately bypass
         // that logic.)
-        if (placeOrderButtonRef?.current != null) {
-          if (placeOrderButtonRef.current.disabled) {
-            placeOrderButtonRef.current.disabled = false
+        const placeOrderButton = placeOrderButtonRefLatest.current?.current
+        if (placeOrderButton != null) {
+          if (placeOrderButton.disabled) {
+            placeOrderButton.disabled = false
           }
-          placeOrderButtonRef.current.click()
+          placeOrderButton.click()
         }
         return {
           resultCode,
@@ -608,11 +616,12 @@ export function AdyenPayment({
         // NOTE: load-bearing, for the reason spelled out in `handleOnAdditionalDetails`
         // — the payment is already authorized and `.click()` on a disabled button
         // would silently drop the order.
-        if (placeOrderButtonRef?.current != null) {
-          if (placeOrderButtonRef.current.disabled) {
-            placeOrderButtonRef.current.disabled = false
+        const placeOrderButton = placeOrderButtonRefLatest.current?.current
+        if (placeOrderButton != null) {
+          if (placeOrderButton.disabled) {
+            placeOrderButton.disabled = false
           }
-          placeOrderButtonRef.current.click()
+          placeOrderButton.click()
         }
         return {
           resultCode,

@@ -1146,6 +1146,52 @@ describe("AdyenPayment places a Pending await the shopper completes off the page
     expect(actions.resolve).toHaveBeenCalledWith({ resultCode: "Pending" })
   })
 
+  // The Drop-in is built once and keeps the `onSubmit` of that render. The app's
+  // <PlaceOrderButton> registers its ref in the shared place-order state only after
+  // mounting, so the Drop-in is usually built before the ref exists.
+  it("clicks the place-order button registered after the Drop-in was built", async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test cast
+    const setPaymentSource = vi.fn(async ({ attributes }: any) => {
+      if (attributes?._authorize)
+        return {
+          ...PAYMENT_SOURCE,
+          payment_response: { resultCode: "Pending", action: { type: "await" } },
+        }
+      return { ...PAYMENT_SOURCE, payment_response: {} }
+    })
+    const button = document.createElement("button")
+    const click = vi.spyOn(button, "click").mockImplementation(() => {})
+    const tree = (placeOrderButtonRef?: unknown) => (
+      <Providers
+        setPaymentSource={setPaymentSource}
+        updateOrder={vi.fn()}
+        placeOrderButtonRef={placeOrderButtonRef}
+      >
+        <AdyenPayment clientKey="test_CLIENTKEY" />
+      </Providers>
+    )
+    let view: ReturnType<typeof render> | undefined
+    await act(async () => {
+      view = render(tree(undefined))
+    })
+    await flush()
+    await act(async () => {
+      view?.rerender(tree({ current: button }))
+    })
+    await flush()
+    await act(async () => {
+      adyen.captured.options.onSubmit(
+        { data: { paymentMethod: { type: "mbway" } }, isValid: true },
+        { mount: vi.fn() },
+        { resolve: vi.fn(), reject: vi.fn() }
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    await flush()
+
+    expect(click).toHaveBeenCalledTimes(1)
+  })
+
   it("leaves an await with a url to the Drop-in (UPI Intent)", async () => {
     const action = { type: "await", paymentMethodType: "upi_intent", url: "gpay://upi/pay" }
     const { click } = await submitWith({ resultCode: "Pending", action })
