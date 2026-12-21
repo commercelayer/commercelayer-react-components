@@ -19,6 +19,7 @@ import PaymentMethodContext, { defaultPaymentMethodContext } from "#context/Paym
 import PlaceOrderContext, { defaultPlaceOrderContext } from "#context/PlaceOrderContext"
 import { setPlaceOrder as reducerSetPlaceOrder } from "#reducers/PlaceOrderReducer"
 import { bindCustomerOrderParams } from "#utils/localStorage"
+import { placeOrderStore } from "#utils/placeOrderStore"
 
 const ordersRetrieve = vi
   .fn()
@@ -576,6 +577,54 @@ describe("place order on redirect return", () => {
 
     await waitFor(() => expect(onsubmit).toHaveBeenCalled())
     await waitFor(() => expect(setPlaceOrder).toHaveBeenCalled())
+  })
+
+  // <AdyenPayment> places an authorized or Pending payment by clicking the button from
+  // the Drop-in's `onSubmit`. Re-running the widget from that click submitted the
+  // Drop-in again: a second `_authorize`, sent as the order was being placed.
+  it("places an Adyen payment the Drop-in already authorized without submitting it again", async () => {
+    const setPlaceOrder = placeOrderSpy()
+    const onsubmit = vi.fn().mockResolvedValue(false)
+    const { getByRole } = render(
+      <Harness
+        order={makeOrder(undefined)}
+        paymentType="adyen_payments"
+        options={{}}
+        setPlaceOrder={setPlaceOrder}
+        setPaymentSource={vi
+          .fn()
+          .mockResolvedValue({ id: "ps-1", payment_response: { resultCode: "Pending" } })}
+        onsubmit={onsubmit}
+      />
+    )
+    getByRole("button").click()
+
+    await waitFor(() => expect(setPlaceOrder).toHaveBeenCalled())
+    expect(onsubmit).not.toHaveBeenCalled()
+  })
+
+  it("still runs the Adyen widget when an authorized gift card leaves something to pay", async () => {
+    const setPlaceOrder = placeOrderSpy()
+    const onsubmit = vi.fn().mockResolvedValue(false)
+    const { getByRole } = render(
+      <Harness
+        order={makeOrder(undefined)}
+        paymentType="adyen_payments"
+        options={{}}
+        setPlaceOrder={setPlaceOrder}
+        setPaymentSource={vi.fn().mockResolvedValue({
+          id: "ps-1",
+          payment_response: {
+            resultCode: "Authorised",
+            order: { remainingAmount: { currency: "EUR", value: 500 } },
+          },
+        })}
+        onsubmit={onsubmit}
+      />
+    )
+    getByRole("button").click()
+
+    await waitFor(() => expect(onsubmit).toHaveBeenCalled())
   })
 
   it("the normal flow still lets the widget validate the payment", async () => {
@@ -1175,5 +1224,44 @@ describe("an Adyen order published placed and authorized", () => {
     await settle()
 
     expect(ordersUpdate).toHaveBeenCalledTimes(1)
+  })
+})
+
+// The shared place-order state is keyed by order. The button usually mounts before the
+// order is loaded, so its first registration landed under a local key the payment
+// components never read, and <AdyenPayment> never had a button to click.
+describe("place-order button ref registration", () => {
+  it("registers the button under the order's key once the order is loaded", async () => {
+    const tree = (order: unknown) => (
+      <CommerceLayerContext.Provider value={{ accessToken: "test-token" }}>
+        <OrderContext.Provider
+          value={{
+            ...defaultOrderContext,
+            orderId: "order-1",
+            // biome-ignore lint/suspicious/noExplicitAny: test cast
+            order: order as any,
+            include: [],
+            // biome-ignore lint/suspicious/noExplicitAny: test cast
+            includeLoaded: {} as any,
+            addResourceToInclude: vi.fn(),
+          }}
+        >
+          <CustomerContext.Provider value={{}}>
+            <PlaceOrderButton />
+          </CustomerContext.Provider>
+        </OrderContext.Provider>
+      </CommerceLayerContext.Provider>
+    )
+    const key = placeOrderStore.buildKey({ accessToken: "test-token", orderId: "order-1" })
+    const { rerender } = render(tree(undefined))
+    await settle()
+
+    rerender(tree(makeOrder(undefined)))
+
+    await waitFor(() =>
+      expect(
+        placeOrderStore.getSnapshot(key as string).placeOrderButtonRef?.current
+      ).toBeInstanceOf(HTMLButtonElement)
+    )
   })
 })
