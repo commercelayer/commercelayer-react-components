@@ -3,48 +3,38 @@ import type { PaymentResource } from "#reducers/PaymentMethodReducer"
 
 /**
  * Check if a given `order` has a linked `order_subscription` to replace its `customer_payment_source` with the `order`'s `payment_source`.
+ * Best effort: the order is placed either way, so a failure is swallowed rather than left
+ * as an unhandled rejection (#1017).
  * @param order Order
- * @returns void
  */
-export function updateOrderSubscriptionCustomerPaymentSource(
+export async function updateOrderSubscriptionCustomerPaymentSource(
   order: Order,
   paymentType: PaymentResource | undefined,
   sdk: CommerceLayerClient
-): void {
-  if (order.subscription_created_at != null) {
-    sdk.orders
-      .retrieve(order.id, {
-        include: ["order_subscription", "payment_source"],
-      })
-      .then((order) => {
-        if (order.payment_source_details != null && order.order_subscription != null) {
-          const paymentSourceToken = getPaymentSourceToken(order, paymentType)
-          if (paymentSourceToken != null) {
-            const customerPaymentSources = sdk.customer_payment_sources.list({
-              filters: {
-                payment_source_token_eq: paymentSourceToken,
-              },
-            })
-            customerPaymentSources.then((customerPaymentSources) => {
-              if (customerPaymentSources.length > 0 && order.order_subscription != null) {
-                const customerPaymentSource = customerPaymentSources[0]
-                if (customerPaymentSource != null) {
-                  sdk.order_subscriptions.update({
-                    id: order.order_subscription?.id,
-                    customer_payment_source: sdk.customer_payment_sources.relationship(
-                      customerPaymentSource?.id
-                    ),
-                  })
-                }
-              }
-            })
-          }
-        }
-      })
+): Promise<void> {
+  if (order.subscription_created_at == null) return
+  try {
+    const withSubscription = await sdk.orders.retrieve(order.id, {
+      include: ["order_subscription", "payment_source"],
+    })
+    const subscription = withSubscription.order_subscription
+    if (withSubscription.payment_source_details == null || subscription == null) return
+    const paymentSourceToken = getPaymentSourceToken(withSubscription, paymentType)
+    if (paymentSourceToken == null) return
+    const [customerPaymentSource] = await sdk.customer_payment_sources.list({
+      filters: { payment_source_token_eq: paymentSourceToken },
+    })
+    if (customerPaymentSource == null) return
+    await sdk.order_subscriptions.update({
+      id: subscription.id,
+      customer_payment_source: sdk.customer_payment_sources.relationship(customerPaymentSource.id),
+    })
+  } catch {
+    // Nothing to report to: the order is placed and the link is retried by nothing else.
   }
 }
 
-function getPaymentSourceToken(
+export function getPaymentSourceToken(
   order: Order,
   paymentType: PaymentResource | undefined
 ): string | undefined {

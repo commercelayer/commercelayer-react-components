@@ -5,13 +5,13 @@ import type { CommerceLayerConfig } from "#context/CommerceLayerContext"
 import type { BaseError } from "#typings/errors"
 import baseReducer from "#utils/baseReducer"
 import {
+  markSubscriptionCardForWallet,
   saveAddressesToCustomerAddressBook,
   savePaymentSourceToCustomerWallet,
+  subscriptionNeedsWalletCard,
 } from "#utils/customerOrderOptions"
 import getErrors from "#utils/getErrors"
-import { hasSubscriptions } from "#utils/hasSubscriptions"
 import { isEmpty } from "#utils/isEmpty"
-import { isGuestToken } from "#utils/isGuestToken"
 import { setCustomerOrderParam } from "#utils/localStorage"
 import { isDoNotShip, shipmentsFilled } from "#utils/shipments"
 import { updateOrderSubscriptionCustomerPaymentSource } from "#utils/updateOrderSubscriptionCustomerPaymentSource"
@@ -181,6 +181,29 @@ interface TSetPlaceOrderParams {
   currentCustomerPaymentSourceId?: string | null
 }
 
+/**
+ * The card steps of the place path, for an order found already placed. A subscription order
+ * needs its card in the wallet and linked to the subscription to renew (#1017); a refused
+ * step leaves the order placed.
+ */
+async function saveCardOnPlacedOrder(
+  sdk: ReturnType<typeof getSdk>,
+  placed: Order,
+  paymentType: PaymentResource | undefined,
+  accessToken: string | undefined,
+  currentCustomerPaymentSourceId: string | null | undefined
+): Promise<void> {
+  await markSubscriptionCardForWallet({
+    sdk,
+    order: placed,
+    paymentType,
+    accessToken,
+    currentCustomerPaymentSourceId,
+  }).catch(() => undefined)
+  await savePaymentSourceToCustomerWallet(sdk, placed).catch(() => undefined)
+  void updateOrderSubscriptionCustomerPaymentSource(placed, paymentType, sdk)
+}
+
 export async function setPlaceOrder({
   state,
   order,
@@ -210,7 +233,13 @@ export async function setPlaceOrder({
       // No place path ran to save the card the shopper asked to keep (#940). The address
       // book flags went out before the gateway redirect (#904); the card only exists once it
       // is authorized, so the wallet flag could not. A refused one leaves the order placed.
-      await savePaymentSourceToCustomerWallet(sdk, placed).catch(() => undefined)
+      await saveCardOnPlacedOrder(
+        sdk,
+        placed,
+        state.paymentType,
+        config.accessToken,
+        currentCustomerPaymentSourceId
+      )
       if (setOrder && placed !== order) setOrder(placed)
       return {
         placed: true,
@@ -235,7 +264,13 @@ export async function setPlaceOrder({
         // book flags (#904) or the wallet flag (#940). A refused one must not turn a placed
         // order into a failure.
         await saveAddressesToCustomerAddressBook(sdk, order.id).catch(() => undefined)
-        await savePaymentSourceToCustomerWallet(sdk, lastOrderStatus).catch(() => undefined)
+        await saveCardOnPlacedOrder(
+          sdk,
+          lastOrderStatus,
+          state.paymentType,
+          config.accessToken,
+          currentCustomerPaymentSourceId
+        )
         if (setOrder) setOrder(lastOrderStatus)
         return {
           placed: true,
@@ -277,12 +312,7 @@ export async function setPlaceOrder({
           })
         }
       }
-      if (
-        hasSubscriptions(order) &&
-        config?.accessToken != null &&
-        !isGuestToken(config.accessToken) &&
-        currentCustomerPaymentSourceId == null
-      ) {
+      if (subscriptionNeedsWalletCard(order, config.accessToken, currentCustomerPaymentSourceId)) {
         setCustomerOrderParam("_save_payment_source_to_customer_wallet", "true")
       }
       switch (paymentType) {
@@ -330,7 +360,13 @@ export async function setPlaceOrder({
       const latest = await sdk.orders.retrieve(order.id, { include }).catch(() => null)
       if (latest?.status === "placed") {
         await saveAddressesToCustomerAddressBook(sdk, order.id).catch(() => undefined)
-        await savePaymentSourceToCustomerWallet(sdk, latest).catch(() => undefined)
+        await saveCardOnPlacedOrder(
+          sdk,
+          latest,
+          state.paymentType,
+          config.accessToken,
+          currentCustomerPaymentSourceId
+        )
         if (setOrder) setOrder(latest)
         return {
           placed: true,
