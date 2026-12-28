@@ -5,6 +5,7 @@ import CommerceLayerContext from "#context/CommerceLayerContext"
 import LineItemChildrenContext from "#context/LineItemChildrenContext"
 import SkuChildrenContext from "#context/SkuChildrenContext"
 import type { LoaderType } from "#typings/index"
+import { availabilitySku } from "#utils/availabilitySku"
 
 export interface AvailabilityProps {
   children: ReactNode
@@ -52,16 +53,16 @@ export function Availability({
     interceptors
   )
 
-  const sCode = skuCode ?? lineItem?.sku_code ?? sku?.code
+  const { skuCode: sCode, skuId: sId } = availabilitySku({ skuCode, skuId }, lineItem, sku)
 
   useEffect(() => {
-    if (accessToken != null && accessToken !== "" && (sCode != null || skuId != null)) {
-      fetchAvailability({ skuCode: sCode, skuId })
+    if (accessToken != null && accessToken !== "" && (sCode != null || sId != null)) {
+      fetchAvailability({ skuCode: sCode, skuId: sId })
     }
     return () => {
       clearAvailability()
     }
-  }, [accessToken, sCode, skuId, clearAvailability, fetchAvailability])
+  }, [accessToken, sCode, sId, clearAvailability, fetchAvailability])
 
   useEffect(() => {
     if (getQuantity != null && availability?.quantity != null) {
@@ -71,7 +72,7 @@ export function Availability({
 
   const contextValue = useMemo(() => ({ ...availability, parent: true }), [availability])
 
-  const hasFetchTarget = sCode != null || skuId != null
+  const hasFetchTarget = sCode != null || sId != null
   if (hasFetchTarget && isLoading) return propLoader
 
   return (
