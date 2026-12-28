@@ -59,6 +59,11 @@ export function usePrices(accessToken: string, interceptors?: InterceptorManager
   /** Codes of the standalone batch, or null when the last fetch was a manual one. */
   const [batchCodes, setBatchCodes] = useState<readonly string[] | null>(null)
   const [action, setAction] = useState<UseAction>(null)
+  /**
+   * Whether this instance reads the shared batch: only once it has registered a code. An
+   * instance that fetches by hand must not be switched to the codes others register (#962).
+   */
+  const [inBatch, setInBatch] = useState(false)
 
   // Subscribe to the module-level batch store for this access token.
   // All usePrices instances with the same token share the same store entry.
@@ -117,6 +122,7 @@ export function usePrices(accessToken: string, interceptors?: InterceptorManager
 
   const fetchPrices = useCallback((newParams?: Parameters<typeof getPrices>[0]["params"]) => {
     setBatchCodes(null)
+    setInBatch(false)
     setFetchParams(newParams)
     setShouldFetch(true)
     setAction("get")
@@ -126,14 +132,17 @@ export function usePrices(accessToken: string, interceptors?: InterceptorManager
   // All instances with the same token share the same snapshot, hence the same
   // SWR key — SWR deduplicates to one request per chunk of codes.
   useEffect(() => {
-    if (skuCodesList.length === 0 || !accessToken) return
+    if (!inBatch || skuCodesList.length === 0 || !accessToken) return
     setBatchCodes(skuCodesList)
     setShouldFetch(true)
     setAction("get")
-  }, [skuCodesList, accessToken])
+  }, [inBatch, skuCodesList, accessToken])
 
   const registerSku = useCallback(
-    (code: string) => storeRegisterSku(accessToken, code),
+    (code: string) => {
+      setInBatch(true)
+      storeRegisterSku(accessToken, code)
+    },
     [accessToken]
   )
 
