@@ -64,7 +64,7 @@ describe.each([
   it("sends the item id of a SKU line item", () => {
     render(
       inLineItem(
-        { sku_code: "CODE-2", item_type: "skus", item_id: "sku-2" },
+        { sku_code: "CODE-2", item_type: "skus", item: { id: "sku-2", type: "skus" } },
         <Component>{null}</Component>
       )
     )
@@ -75,7 +75,7 @@ describe.each([
   it("sends only the code of a line item that is not a SKU", () => {
     render(
       inLineItem(
-        { sku_code: "CODE-3", item_type: "bundles", item_id: "bundle-1" },
+        { sku_code: "CODE-3", item_type: "bundles", item: { id: "bundle-1", type: "bundles" } },
         <Component>{null}</Component>
       )
     )

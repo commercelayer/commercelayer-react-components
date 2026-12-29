@@ -292,6 +292,7 @@ export function PlaceOrderButtonPaymentSource(props: Props): JSX.Element {
         clearTimeout(timer)
       }
     }
+    return undefined
   }, [
     options?.stripe?.paymentIntentClientSecret != null,
     paymentType != null,
