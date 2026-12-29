@@ -7,14 +7,15 @@ import type { LineItem, Sku } from "@commercelayer/sdk"
  */
 export function availabilitySku(
   props: { skuCode?: string; skuId?: string },
-  lineItem?: Pick<LineItem, "sku_code" | "item_type" | "item_id"> | null,
+  lineItem?: Pick<LineItem, "sku_code" | "item_type" | "item"> | null,
   sku?: Pick<Sku, "code" | "id"> | null
 ): { skuCode?: string; skuId?: string } {
   if (props.skuCode != null || props.skuId != null) return props
   if (lineItem?.sku_code != null) {
     return {
       skuCode: lineItem.sku_code,
-      skuId: lineItem.item_type === "skus" ? (lineItem.item_id ?? undefined) : undefined,
+      // The order includes `line_items.item`; the API has no `item_id` attribute.
+      skuId: lineItem.item_type === "skus" ? lineItem.item?.id : undefined,
     }
   }
   return { skuCode: sku?.code ?? undefined, skuId: sku?.id }
