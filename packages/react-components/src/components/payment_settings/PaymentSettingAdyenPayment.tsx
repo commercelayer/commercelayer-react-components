@@ -8,6 +8,7 @@ import {
 import {
   ADYEN_SETTING_TYPE,
   authorizeGiftCardSessions,
+  hasRecurringLineItems,
   readAdyenSession,
 } from "@commercelayer/core-components"
 import type { PaymentSetting } from "@commercelayer/sdk"
@@ -226,6 +227,10 @@ interface Props {
    * because its button renders wherever the device can pay and only fails
    * later, at merchant validation, if this exact domain is not registered for
    * Apple Pay on the Adyen merchant account. Pass it once that is done.
+   *
+   * When a line item has a `frequency` only the card is offered, whatever is
+   * passed here: it is the only method whose form asks to be stored, and the
+   * subscription renews with what is stored.
    */
   paymentMethods?: AdyenPaymentMethod[]
   /** Class on the element the Drop-in mounts into. */
@@ -347,6 +352,9 @@ export function PaymentSettingAdyenPayment(props: Props): JSX.Element | null {
    */
   const [activeMethod, setActiveMethod] = useState<string | undefined>(undefined)
 
+  /** Whether the order starts a subscription, which renews with a stored card. */
+  const isRecurring = hasRecurringLineItems(order)
+
   /**
    * Which methods the Drop-in may offer, in Adyen's vocabulary.
    *
@@ -356,6 +364,7 @@ export function PaymentSettingAdyenPayment(props: Props): JSX.Element | null {
    * nothing — and re-enabling its button would walk past the terms gate.
    */
   const allowedMethods = paymentMethods.filter((method) => {
+    if (isRecurring && method !== "card") return false
     if (method in ADYEN_TX_VARIANTS) return true
     if (process.env.NODE_ENV !== "production") {
       console.warn(
@@ -378,6 +387,13 @@ export function PaymentSettingAdyenPayment(props: Props): JSX.Element | null {
   const activeMethodRef = useRef<string | undefined>(undefined)
   activeMethodRef.current = activeMethod
   /**
+   * Whether a card may only be paid with once it is stored. The Drop-in's own
+   * checkbox can be neither ticked nor locked from here, so the submit checks it
+   * instead. Only on a session that asks for consent: on any other the checkbox
+   * isn't there, and nobody could get past the check.
+   */
+  const mustStoreCard = isRecurring && currentPaymentSession?.vaulting === true
+  /**
    * Everything PayPal's callbacks need that changes after they are installed.
    *
    * They are handed to `paypal.Buttons` when the Drop-in mounts and are never
@@ -386,13 +402,21 @@ export function PaymentSettingAdyenPayment(props: Props): JSX.Element | null {
    * every shopper who ticks the box afterwards, i.e. all of them.
    */
   const latestRef = useRef({
+    mustStoreCard,
     collectionPermitted,
     order,
     accessToken,
     interceptors,
     getOrder,
   })
-  latestRef.current = { collectionPermitted, order, accessToken, interceptors, getOrder }
+  latestRef.current = {
+    mustStoreCard,
+    collectionPermitted,
+    order,
+    accessToken,
+    interceptors,
+    getOrder,
+  }
 
   const adyen = readAdyenSession(currentPaymentSession)
   const clientKey = readClientKey(setting)
@@ -926,6 +950,17 @@ export function PaymentSettingAdyenPayment(props: Props): JSX.Element | null {
         dropin.submit()
         return { status: "incomplete" }
       }
+      if (latestRef.current.mustStoreCard && !storesCard(dropin.data)) {
+        setErrors([
+          {
+            code: "VALIDATION_ERROR",
+            resource: "payment_methods",
+            message: "Save the card to pay for a subscription.",
+            meta: { error: "SaveCardRequired" },
+          },
+        ])
+        return { status: "incomplete" }
+      }
       setErrors([])
       setIsSubmitting(true)
       // The card's equivalent of PayPal's popup: submitted, possibly a
@@ -1009,6 +1044,15 @@ export function PaymentSettingAdyenPayment(props: Props): JSX.Element | null {
 function readClientKey(setting?: PaymentSetting): string | undefined {
   const key = (setting as { public_key?: string | null } | undefined)?.public_key
   return typeof key === "string" && key !== "" ? key : undefined
+}
+
+/** Whether what the Drop-in is about to submit is stored, or already was. */
+function storesCard(data: unknown): boolean {
+  const { storePaymentMethod, paymentMethod } = (data ?? {}) as {
+    storePaymentMethod?: unknown
+    paymentMethod?: { storedPaymentMethodId?: unknown }
+  }
+  return storePaymentMethod === true || paymentMethod?.storedPaymentMethodId != null
 }
 
 /** Adyen's verdict, from whichever shape the callback was handed. */

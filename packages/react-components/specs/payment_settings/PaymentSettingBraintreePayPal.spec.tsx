@@ -688,3 +688,12 @@ describe("<PaymentSettingBraintreePayPal> device data", () => {
     )
   })
 })
+
+describe("<PaymentSettingBraintreePayPal> on an order that starts a subscription", () => {
+  it("is not offered, since Braintree would not store the account", async () => {
+    renderPayPal(order({ line_items: [{ id: "li-1", frequency: "monthly" }] } as never))
+    await act(async () => {})
+    expect(pp.clientCreate).not.toHaveBeenCalled()
+    expect(screen.queryByTestId("paypal-error")).toBeNull()
+  })
+})

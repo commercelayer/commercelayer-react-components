@@ -80,25 +80,32 @@ const CKO_SESSION = {
   response_data: { id: "ps_1", payment_session_secret: "pss" },
 } as unknown as PaymentSession
 
-function order(): Partial<Order> {
+function order(overrides: Record<string, unknown> = {}): Partial<Order> {
   return {
     id: "order-1",
     total_amount_with_taxes_cents: 7100,
     available_payment_settings: [CKO_SETTING],
     payment_sessions: [CKO_SESSION],
+    ...overrides,
   } as Partial<Order>
 }
 
 const getOrder = vi.fn()
 
-function Wrapper({ children }: { children: ReactNode }) {
+function Wrapper({
+  children,
+  currentOrder = order(),
+}: {
+  children: ReactNode
+  currentOrder?: Partial<Order>
+}) {
   return (
     <CommerceLayerContext.Provider value={{ accessToken: "token" } as never}>
       <OrderContext.Provider
         value={
           {
             ...defaultOrderContext,
-            order: order(),
+            order: currentOrder,
             include: ["payment_sessions.payment_setting"],
             includeLoaded: { "payment_sessions.payment_setting": true },
             addResourceToInclude: vi.fn(),
@@ -114,9 +121,9 @@ function Wrapper({ children }: { children: ReactNode }) {
 
 const captured: { lastErrorCode?: string; isSubmitting?: boolean } = {}
 
-function renderGooglePay() {
+function renderGooglePay(currentOrder?: Partial<Order>) {
   return render(
-    <Wrapper>
+    <Wrapper currentOrder={currentOrder}>
       <PaymentSetting>
         <PaymentSettingCheckoutComGooglePay className="gpay">
           {({ lastErrorCode, isSubmitting }) => {
@@ -186,6 +193,15 @@ describe("<PaymentSettingCheckoutComGooglePay> mounting", () => {
     })
     expect(cko.component.mount).not.toHaveBeenCalled()
     expect(container.querySelector(".gpay")).toBeNull()
+  })
+
+  it("is not offered on an order that starts a subscription", async () => {
+    const { queryByTestId } = renderGooglePay(
+      order({ line_items: [{ id: "li-1", frequency: "monthly" }] })
+    )
+    await act(async () => {})
+    expect(cko.component.mount).not.toHaveBeenCalled()
+    expect(queryByTestId("after-button")).toBeNull()
   })
 
   it("registers no collection: the card form keeps the place button", async () => {

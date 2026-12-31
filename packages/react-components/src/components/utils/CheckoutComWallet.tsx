@@ -8,6 +8,7 @@ import {
 } from "@checkout.com/checkout-web-components"
 import {
   CHECKOUT_COM_SETTING_TYPE,
+  hasRecurringLineItems,
   readCheckoutComPaymentSession,
   recordCheckoutComPayment,
 } from "@commercelayer/core-components"
@@ -119,6 +120,10 @@ export interface CheckoutComWalletProps<M extends CheckoutComWalletMethod> {
  *
  * A wallet payment that ends in a redirect comes back through `<PaymentSetting>`
  * like a card's.
+ *
+ * Not offered when a line item has a `frequency`: whether Checkout.com stores a
+ * wallet payment has not been verified, and a subscription with nothing stored
+ * can't renew.
  */
 export function CheckoutComWallet<M extends CheckoutComWalletMethod>({
   method,
@@ -127,6 +132,7 @@ export function CheckoutComWallet<M extends CheckoutComWalletMethod>({
   const { setting, currentPaymentSession, isSelected, readonly } = useContext(
     PaymentSettingChildrenContext
   )
+  const { order } = useContext(OrderContext)
   const isCheckoutCom = setting?.type === CHECKOUT_COM_SETTING_TYPE
   const publicKey = (setting as { public_key?: string | null } | undefined)?.public_key
   const paymentSession = useStickySessionValue(currentPaymentSession, readCheckoutComPaymentSession)
@@ -134,7 +140,8 @@ export function CheckoutComWallet<M extends CheckoutComWalletMethod>({
   // Only the selected setting's button is live, for the reason the card form's
   // is: a payment taken through an unselected setting is taken on a session
   // that is not the order's selection.
-  const shouldMount = isCheckoutCom && isSelected === true && readonly !== true
+  const shouldMount =
+    isCheckoutCom && isSelected === true && readonly !== true && !hasRecurringLineItems(order)
   if (
     !shouldMount ||
     publicKey == null ||

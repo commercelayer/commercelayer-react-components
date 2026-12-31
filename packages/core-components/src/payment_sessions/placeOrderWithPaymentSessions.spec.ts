@@ -70,6 +70,8 @@ interface SdkStub {
   retrieve: ReturnType<typeof vi.fn>
   _placeable: ReturnType<typeof vi.fn>
   _place: ReturnType<typeof vi.fn>
+  _create_subscriptions: ReturnType<typeof vi.fn>
+  update: ReturnType<typeof vi.fn>
   createAuthorization: ReturnType<typeof vi.fn>
 }
 
@@ -83,6 +85,8 @@ function stubSdk(retrieved: Order = order([], "pending")): SdkStub {
     retrieve: vi.fn().mockResolvedValue(retrieved),
     _placeable: vi.fn().mockResolvedValue(order([], "pending")),
     _place: vi.fn().mockResolvedValue(order([], "placed")),
+    _create_subscriptions: vi.fn().mockResolvedValue(order([], "placed")),
+    update: vi.fn().mockResolvedValue(order([], "placed")),
     createAuthorization: vi.fn().mockResolvedValue({ id: "auth-1" }),
   }
   getSdkMock.mockReturnValue({
@@ -90,6 +94,8 @@ function stubSdk(retrieved: Order = order([], "pending")): SdkStub {
       retrieve: stub.retrieve,
       _placeable: stub._placeable,
       _place: stub._place,
+      _create_subscriptions: stub._create_subscriptions,
+      update: stub.update,
       relationship: vi.fn(),
     },
     payment_authorizations: { create: stub.createAuthorization },
@@ -534,5 +540,77 @@ describe("placeOrderWithPaymentSessions", () => {
       expect(result).toMatchObject({ placed: false, timedOut: true })
       expect(result.errors[0]?.message).toBe("The payment doesn't cover the order.")
     })
+  })
+})
+
+describe("placeOrderWithPaymentSessions on an order that starts a subscription", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const recurring = {
+    ...order([session()]),
+    line_items: [{ id: "li-1", type: "line_items", frequency: "monthly" }],
+  } as unknown as Order
+  const params = { accessToken: ACCESS_TOKEN, order: recurring, ...NO_WAIT }
+
+  it("creates the subscriptions in the same request that places the order", async () => {
+    const sdk = stubSdk()
+    const result = await placeOrderWithPaymentSessions(params)
+
+    expect(sdk.update).toHaveBeenCalledExactlyOnceWith({
+      id: ORDER_ID,
+      _place: true,
+      _create_subscriptions: true,
+    })
+    expect(sdk._place).not.toHaveBeenCalled()
+    expect(sdk._create_subscriptions).not.toHaveBeenCalled()
+    expect(result.placed).toBe(true)
+  })
+
+  it("asks for them afterwards when auto_place placed the order first", async () => {
+    const sdk = stubSdk(order([], "placed"))
+    const result = await placeOrderWithPaymentSessions(params)
+
+    expect(sdk._create_subscriptions).toHaveBeenCalledExactlyOnceWith(ORDER_ID)
+    expect(result.placed).toBe(true)
+  })
+
+  it("asks for them afterwards when auto_place won the race with our own place", async () => {
+    const sdk = stubSdk()
+    sdk.update.mockRejectedValue(new Error("invalid transition"))
+    sdk.retrieve
+      .mockResolvedValueOnce(order([], "pending"))
+      .mockResolvedValueOnce(order([], "placed"))
+    const result = await placeOrderWithPaymentSessions(params)
+
+    expect(sdk._create_subscriptions).toHaveBeenCalledExactlyOnceWith(ORDER_ID)
+    expect(result.placed).toBe(true)
+  })
+
+  it("does not ask when they already exist", async () => {
+    const sdk = stubSdk({
+      ...order([], "placed"),
+      subscription_created_at: "2026-12-30T10:00:00Z",
+    } as Order)
+    await placeOrderWithPaymentSessions(params)
+
+    expect(sdk._create_subscriptions).not.toHaveBeenCalled()
+  })
+
+  it("still reports the order as placed when creating them fails", async () => {
+    const sdk = stubSdk(order([], "placed"))
+    sdk._create_subscriptions.mockRejectedValue(new Error("boom"))
+    const result = await placeOrderWithPaymentSessions(params)
+
+    expect(result).toMatchObject({ placed: true, errors: [] })
+  })
+
+  it("never asks on an order with no frequency", async () => {
+    const sdk = stubSdk(order([], "placed"))
+    await placeOrderWithPaymentSessions({ ...params, order: order([session()]) })
+
+    expect(sdk._create_subscriptions).not.toHaveBeenCalled()
+    expect(sdk.update).not.toHaveBeenCalled()
   })
 })

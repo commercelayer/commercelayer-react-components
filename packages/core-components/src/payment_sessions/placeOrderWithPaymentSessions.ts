@@ -3,6 +3,7 @@ import { getSdk } from "#sdk"
 import type { RequestConfig } from "#types"
 import { isAlreadyAuthorizedError } from "./apiErrors"
 import { derivePaymentSessionsState } from "./derivePaymentSessionsState"
+import { hasRecurringLineItems } from "./hasRecurringLineItems"
 import { mapPlaceabilityErrors } from "./mapPlaceabilityErrors"
 import {
   hasAuthorizationInFlight,
@@ -56,7 +57,8 @@ interface PlaceOrderWithPaymentSessionsParams
   /**
    * The order as last fetched, with `payment_sessions.payment_setting` and
    * `payment_sessions.payment_authorization` included. Its sessions are what
-   * gets authorized, and in which order.
+   * gets authorized, and in which order. Its line items say whether placing it
+   * has to create order subscriptions.
    */
   order: Order
   /** Placeability attempts before giving up. Defaults to 5. */
@@ -147,6 +149,12 @@ export interface PlaceOrderWithPaymentSessionsResult {
  * card list is itself the recovery surface — after a reload the shopper sees
  * which cards were charged and what is left to pay. On a timeout nothing is
  * touched at all, because the payment may well have succeeded.
+ *
+ * **Subscriptions are created with the place.** The API turns line items with a
+ * `frequency` into order subscriptions only when asked, through
+ * `_create_subscriptions`, and accepts it together with `_place`. An order
+ * `auto_place` got to first is asked for them right after: see
+ * `ensureSubscriptions`.
  */
 export async function placeOrderWithPaymentSessions({
   accessToken,
@@ -157,6 +165,9 @@ export async function placeOrderWithPaymentSessions({
 }: PlaceOrderWithPaymentSessionsParams): Promise<PlaceOrderWithPaymentSessionsResult> {
   const sdk = getSdk({ accessToken, interceptors })
   const state = derivePaymentSessionsState(order)
+  // Read off the order handed in: the ones fetched below don't include the
+  // line items.
+  const isRecurring = hasRecurringLineItems(order)
 
   // The sessions paying for this order, by the same derivation the rest of the
   // payment UI uses. Kept as a set because the placeability loop has to tell
@@ -201,7 +212,7 @@ export async function placeOrderWithPaymentSessions({
     // `auto_place` on the Payment Setting places the order inside the
     // authorization job, so it can be placed before we ever ask to place it.
     if (current.status === "placed") {
-      return { placed: true, order: current, errors: [], timedOut: false }
+      return await alreadyPlaced(sdk, current, isRecurring)
     }
 
     const sessions = (current.payment_sessions ?? []).filter((session) =>
@@ -224,10 +235,10 @@ export async function placeOrderWithPaymentSessions({
       // promotes drafts, it does not reject anything else — so a placed order
       // here is a success, not a race to recover from.
       if (checked.status === "placed") {
-        return { placed: true, order: checked, errors: [], timedOut: false }
+        return await alreadyPlaced(sdk, checked, isRecurring)
       }
 
-      return await placeOrRecover(sdk, order.id)
+      return await placeOrRecover(sdk, order.id, isRecurring)
     } catch (error) {
       lastErrors = mapPlaceabilityErrors(error)
       // An error we cannot read as a placeability refusal is not something
@@ -256,18 +267,50 @@ export async function placeOrderWithPaymentSessions({
  */
 async function placeOrRecover(
   sdk: ReturnType<typeof getSdk>,
-  orderId: string
+  orderId: string,
+  isRecurring: boolean
 ): Promise<PlaceOrderWithPaymentSessionsResult> {
   try {
-    const placed = await sdk.orders._place(orderId)
+    const placed = isRecurring
+      ? await sdk.orders.update({ id: orderId, _place: true, _create_subscriptions: true })
+      : await sdk.orders._place(orderId)
     return { placed: placed.status === "placed", order: placed, errors: [], timedOut: false }
   } catch (error) {
     const current = await sdk.orders.retrieve(orderId).catch(() => undefined)
     if (current?.status === "placed") {
-      return { placed: true, order: current, errors: [], timedOut: false }
+      return await alreadyPlaced(sdk, current, isRecurring)
     }
     // Not placed after all: let the caller's loop map and report it as before.
     throw error
+  }
+}
+
+/** The result for an order something else placed, usually `auto_place`. */
+async function alreadyPlaced(
+  sdk: ReturnType<typeof getSdk>,
+  order: Order,
+  isRecurring: boolean
+): Promise<PlaceOrderWithPaymentSessionsResult> {
+  if (isRecurring) await ensureSubscriptions(sdk, order)
+  return { placed: true, order, errors: [], timedOut: false }
+}
+
+/**
+ * Create the subscriptions of an order that was placed without asking for them.
+ *
+ * `auto_place` only places the order. The API accepts the trigger on a placed
+ * order too, and ignores it once the subscriptions exist, so an integration
+ * that also sends it does no harm.
+ *
+ * A failure is swallowed: the order is placed and paid, and reporting it as
+ * failed would invite the shopper to pay again.
+ */
+async function ensureSubscriptions(sdk: ReturnType<typeof getSdk>, order: Order): Promise<void> {
+  if (order.subscription_created_at != null) return
+  try {
+    await sdk.orders._create_subscriptions(order.id)
+  } catch {
+    // Swallowed on purpose, see above.
   }
 }
 
