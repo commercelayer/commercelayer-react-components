@@ -5,6 +5,7 @@ import {
   findReusablePaymentSession,
   GIFT_CARD_SETTING_TYPE,
   hasLiveAuthorization,
+  hasRecurringLineItems,
 } from "@commercelayer/core-components"
 import type {
   Order,
@@ -32,7 +33,7 @@ import { usePaymentsModel } from "#hooks/usePaymentsModel"
 import { useStripeRedirectResume } from "#hooks/useStripeRedirectResume"
 import type { BaseError } from "#typings/errors"
 import type { ChildrenFunction, LoaderType } from "#typings/index"
-import { isCollecting, subscribe } from "#utils/paymentGatewayStore"
+import { getHandoffSnapshot, isCollecting, subscribe } from "#utils/paymentGatewayStore"
 import {
   offersSaveCard,
   paymentSettingCreateAttributes,
@@ -88,6 +89,18 @@ function singleOfferedSetting(order: Order): PaymentSettingResource | undefined 
   if (offered.length !== 1) return undefined
   const [setting] = offered
   return setting != null && unsupportedReason(setting) == null ? setting : undefined
+}
+
+/**
+ * Whether paying this order through this setting has to save the payment
+ * method, because the subscription the order starts renews with it.
+ *
+ * Only where saving is the application's to ask for. Adyen's Drop-in asks on
+ * its own, and a setting that saves nothing, a bank transfer for one, is tied
+ * to the subscription as it is.
+ */
+function mustSave(order: Order, setting: PaymentSettingResource, accessToken: string): boolean {
+  return hasRecurringLineItems(order) && offersSaveCard({ setting, accessToken })
 }
 
 /**
@@ -158,6 +171,13 @@ export interface PaymentSettingChildrenProps {
    * A PayPal payment through Braintree is not stored either way.
    */
   canSaveCard: boolean
+  /**
+   * Whether the payment method has to be saved: a line item has a `frequency`,
+   * and the subscription it starts renews with what is saved here. `saveCard`
+   * is then always true and `setSaveCard` does nothing, so show the control
+   * ticked and disabled. Never true where `canSaveCard` is false.
+   */
+  isSaveCardRequired: boolean
   /** Whether the current Payment Session stores the card. */
   saveCard: boolean
   /**
@@ -415,6 +435,31 @@ export function PaymentSetting({
     })
   }, [autoSelect, paymentsModel, order, accessToken, readonly, isCovered, collecting])
 
+  // A selection made before the order became recurring, or by an older version,
+  // sits on a session that saves nothing, and `vaulting` can't be changed on it.
+  // Replaced here, or the shopper would pay and leave the subscription with no
+  // payment method to renew with. Once per session, so that a refused
+  // replacement is not retried on every refetch.
+  const replacedSessionId = useRef<string | null>(null)
+  useEffect(() => {
+    if (paymentsModel !== "payment_sessions" || order == null || accessToken == null) return
+    if (readonly === true || isCovered || collecting) return
+    const current = findCurrentPaymentSession({ paymentSessions: order.payment_sessions })
+    // Only an explicit `false`: an order fetched without `vaulting` in its
+    // `fields` says nothing either way.
+    if (current == null || current.vaulting !== false) return
+    // Money may already be on it: authorized, or on its way back from a redirect.
+    if (hasLiveAuthorization(current)) return
+    if (getHandoffSnapshot(order.id).collectedOutOfBand !== "no") return
+    const setting = (order.available_payment_settings ?? []).find(
+      (candidate) => candidate.id === current.payment_setting?.id
+    )
+    if (setting == null || !mustSave(order, setting, accessToken)) return
+    if (replacedSessionId.current === current.id) return
+    replacedSessionId.current = current.id
+    void selectSettingRef.current?.(setting)
+  }, [paymentsModel, order, accessToken, readonly, isCovered, collecting])
+
   if (paymentsModel !== "payment_sessions" || order == null) return null
 
   // Nothing left to pay means nothing to choose. Gift cards can cover an order
@@ -490,6 +535,8 @@ export function PaymentSetting({
       const attributes = {
         ...(await paymentSettingCreateAttributes({ setting, accessToken, returnUrl })),
         ...(choice.vaulting != null ? { vaulting: choice.vaulting } : {}),
+        // Last, so that it wins over any choice.
+        ...(mustSave(order, setting, accessToken) ? { vaulting: true } : {}),
       }
       const reusable =
         choice.replace === true
@@ -608,14 +655,16 @@ export function PaymentSetting({
             await selectSetting(setting)
           }
           const canSaveCard = readonly !== true && offersSaveCard({ setting, accessToken })
+          const isSaveCardRequired = canSaveCard && hasRecurringLineItems(order)
           const saveCard =
-            requestedSaveCard?.settingId === setting.id
+            isSaveCardRequired ||
+            (requestedSaveCard?.settingId === setting.id
               ? requestedSaveCard.saveCard
-              : currentPaymentSession?.vaulting === true
+              : currentPaymentSession?.vaulting === true)
           // A payment in flight belongs to the session it started on: replacing
           // that session now would leave the money nothing to settle against.
           const setSaveCard = async (value: boolean): Promise<void> => {
-            if (!canSaveCard || !isSelected || isCollecting(order.id)) return
+            if (!canSaveCard || isSaveCardRequired || !isSelected || isCollecting(order.id)) return
             setRequestedSaveCard({ settingId: setting.id, saveCard: value })
             try {
               await selectSetting(setting, { vaulting: value })
@@ -652,6 +701,7 @@ export function PaymentSetting({
                 loader,
                 selectSetting: select,
                 canSaveCard,
+                isSaveCardRequired,
                 saveCard,
                 setSaveCard,
                 renewPaymentSession,
@@ -667,6 +717,7 @@ export function PaymentSetting({
                     errors,
                     selectSetting: select,
                     canSaveCard,
+                    isSaveCardRequired,
                     saveCard,
                     setSaveCard,
                   })

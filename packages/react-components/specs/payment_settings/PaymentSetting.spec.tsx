@@ -10,7 +10,11 @@ import { PaymentSettingRadioButton } from "#components/payment_settings/PaymentS
 import CommerceLayerContext from "#context/CommerceLayerContext"
 import OrderContext, { defaultOrderContext } from "#context/OrderContext"
 import PaymentSettingChildrenContext from "#context/PaymentSettingChildrenContext"
-import { resetPaymentGatewayStore, setCollecting } from "#utils/paymentGatewayStore"
+import {
+  resetPaymentGatewayStore,
+  setCollecting,
+  setOutOfBandCollection,
+} from "#utils/paymentGatewayStore"
 import { ADYEN_RETURN_URL_MAX_LENGTH } from "#utils/paymentSettingCreateAttributes"
 
 const { createPaymentSessionMock, discardPaymentSessionMock } = vi.hoisted(() => ({
@@ -977,6 +981,7 @@ describe("<PaymentSetting> saving a card", () => {
 
   type Captured = {
     canSaveCard: boolean
+    isSaveCardRequired: boolean
     saveCard: boolean
     setSaveCard: (value: boolean) => Promise<void>
   }
@@ -987,8 +992,8 @@ describe("<PaymentSetting> saving a card", () => {
     render(
       <Wrapper currentOrder={currentOrder}>
         <PaymentSetting>
-          {({ setting, canSaveCard, saveCard, setSaveCard }) => {
-            captured[setting.id] = { canSaveCard, saveCard, setSaveCard }
+          {({ setting, canSaveCard, isSaveCardRequired, saveCard, setSaveCard }) => {
+            captured[setting.id] = { canSaveCard, isSaveCardRequired, saveCard, setSaveCard }
             return <PaymentSettingRadioButton data-testid={`radio-${setting.id}`} />
           }}
         </PaymentSetting>
@@ -1023,6 +1028,111 @@ describe("<PaymentSetting> saving a card", () => {
       expect(createPaymentSessionMock).toHaveBeenCalledWith(
         expect.objectContaining({ vaulting: false })
       )
+    })
+  })
+
+  describe("on an order that starts a subscription", () => {
+    const RECURRING = { line_items: [{ id: "li-1", frequency: "monthly" }] }
+
+    it("saves the payment method without being asked", async () => {
+      guest.value = false
+      renderSettings(
+        order({ available_payment_settings: [STRIPE_WITH_KEY], ...RECURRING } as never)
+      )
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("radio"))
+      })
+
+      await waitFor(() => {
+        expect(createPaymentSessionMock).toHaveBeenCalledWith(
+          expect.objectContaining({ paymentSettingId: "ps-stripe", vaulting: true })
+        )
+      })
+    })
+
+    it("tells the application the choice is made, and ignores a change of mind", async () => {
+      guest.value = false
+      const captured = renderCapturing(
+        order({
+          available_payment_settings: [MANUAL, ADYEN, STRIPE_WITH_KEY],
+          payment_sessions: [stripeSession({ vaulting: true })],
+          ...RECURRING,
+        } as never)
+      )
+      expect(captured["ps-stripe"]).toMatchObject({
+        canSaveCard: true,
+        isSaveCardRequired: true,
+        saveCard: true,
+      })
+      // Nothing of ours to tick on these, so nothing to lock.
+      expect(captured["ps-manual"]?.isSaveCardRequired).toBe(false)
+      expect(captured["ps-adyen"]?.isSaveCardRequired).toBe(false)
+
+      await act(async () => {
+        await captured["ps-stripe"]?.setSaveCard(false)
+      })
+      expect(createPaymentSessionMock).not.toHaveBeenCalled()
+    })
+
+    it("replaces, once, a session that saves nothing", async () => {
+      guest.value = false
+      const tree = () => (
+        <Wrapper
+          currentOrder={order({
+            available_payment_settings: [STRIPE_WITH_KEY],
+            payment_sessions: [stripeSession({ vaulting: false })],
+            ...RECURRING,
+          } as never)}
+        >
+          <PaymentSetting>
+            <PaymentSettingRadioButton data-testid="radio" />
+          </PaymentSetting>
+        </Wrapper>
+      )
+      const { rerender } = render(tree())
+      await waitFor(() => {
+        expect(discardPaymentSessionMock).toHaveBeenCalledWith(
+          expect.objectContaining({ paymentSessionId: "session-stripe" })
+        )
+      })
+      await act(async () => {
+        rerender(tree())
+      })
+      expect(createPaymentSessionMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ paymentSettingId: "ps-stripe", vaulting: true })
+      )
+    })
+
+    it.each([
+      ["is authorized", { payment_authorization: { status: "succeeded" } }, false],
+      ["is being collected", {}, true],
+    ])("leaves that session alone while its payment %s", async (_when, overrides, collecting) => {
+      guest.value = false
+      if (collecting) setCollecting("order-1", true)
+      renderCapturing(
+        order({
+          available_payment_settings: [STRIPE_WITH_KEY],
+          payment_sessions: [stripeSession({ vaulting: false, ...overrides })],
+          ...RECURRING,
+        } as never)
+      )
+      await act(async () => {})
+      expect(createPaymentSessionMock).not.toHaveBeenCalled()
+    })
+
+    it("leaves that session alone while its shopper is back from a redirect", async () => {
+      guest.value = false
+      setOutOfBandCollection("order-1", "in-progress")
+      renderCapturing(
+        order({
+          available_payment_settings: [STRIPE_WITH_KEY],
+          payment_sessions: [stripeSession({ vaulting: false })],
+          ...RECURRING,
+        } as never)
+      )
+      await act(async () => {})
+      expect(createPaymentSessionMock).not.toHaveBeenCalled()
     })
   })
 

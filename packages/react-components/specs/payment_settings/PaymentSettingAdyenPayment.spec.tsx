@@ -24,6 +24,7 @@ const adyen = vi.hoisted(() => ({
   dropinRemove: vi.fn(),
   dropinSubmit: vi.fn(),
   isValid: true,
+  data: null as unknown,
   // The Core and Drop-in configuration the component builds, so tests can
   // invoke the very callbacks it installed.
   // biome-ignore lint/suspicious/noExplicitAny: test cast
@@ -43,6 +44,9 @@ vi.mock("@adyen/adyen-web/auto", () => ({
     }
     get isValid(): boolean {
       return adyen.isValid
+    }
+    get data(): unknown {
+      return adyen.data
     }
     mount(node: unknown): this {
       adyen.dropinMount(node)
@@ -190,6 +194,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   resetPaymentGatewayStore()
   adyen.isValid = true
+  adyen.data = null
   adyen.captured.options = null
   adyen.captured.dropinOptions = null
   permitted.value = true
@@ -1404,5 +1409,53 @@ describe("Apple Pay, which is Google Pay's shape", () => {
 
     expect(getHandoffSnapshot("order-1").collectedOutOfBand).toBe("no")
     expect(discardPaymentSessionMock).not.toHaveBeenCalled()
+  })
+})
+
+describe("<PaymentSettingAdyenPayment> on an order that starts a subscription", () => {
+  const recurring = (vaulting = true) =>
+    order({
+      line_items: [{ id: "li-1", frequency: "monthly" }],
+      payment_sessions: [{ ...ADYEN_SESSION, vaulting }],
+    })
+
+  async function renderMounted(currentOrder: Partial<Order>) {
+    renderAdyen(currentOrder)
+    await waitFor(() => {
+      expect(adyen.dropinMount).toHaveBeenCalled()
+    })
+  }
+
+  it("offers the card only", async () => {
+    await renderMounted(recurring())
+    expect(adyen.captured.options.allowPaymentMethods).toEqual(["scheme"])
+  })
+
+  it.each([
+    ["was not ticked", { storePaymentMethod: false }],
+    ["was never touched", {}],
+  ])("does not submit a new card whose save checkbox %s", async (_when, data) => {
+    adyen.data = data
+    await renderMounted(recurring())
+    let result: unknown
+    await act(async () => {
+      result = await hostSubmit()()
+    })
+    expect(result).toEqual({ status: "incomplete" })
+    expect(adyen.dropinSubmit).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["a card the shopper chose to save", true, { storePaymentMethod: true }],
+    ["a card already stored", true, { paymentMethod: { storedPaymentMethodId: "abc" } }],
+    // No checkbox on such a session, so asking for it would be a dead end.
+    ["a card on a session that can't save it", false, {}],
+  ])("submits %s", async (_what, vaulting, data) => {
+    adyen.data = data
+    await renderMounted(recurring(vaulting))
+    await act(async () => {
+      void hostSubmit()()
+    })
+    expect(adyen.dropinSubmit).toHaveBeenCalledOnce()
   })
 })

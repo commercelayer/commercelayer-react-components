@@ -34,6 +34,11 @@ export interface InitialPaymentSettingChildrenContext {
    * own, and for every guest.
    */
   canSaveCard?: boolean
+  /**
+   * Whether the payment method has to be saved, because the order starts a
+   * subscription that renews with it. `setSaveCard` does nothing then.
+   */
+  isSaveCardRequired?: boolean
   /** Whether the current Payment Session stores the card — the shopper's choice as the order records it. */
   saveCard?: boolean
   /**

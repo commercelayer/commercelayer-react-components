@@ -1,6 +1,7 @@
 import {
   authorizeBraintreePaymentSession,
   BRAINTREE_SETTING_TYPE,
+  hasRecurringLineItems,
   readBraintreeClientToken,
 } from "@commercelayer/core-components"
 import type { PaymentSession } from "@commercelayer/sdk"
@@ -141,17 +142,23 @@ const DEFAULT_STYLE: PaymentSettingBraintreePayPalStyle = {
  *   `<PlaceOrderButton>` without a click, as an **Out-of-Band Collection**.
  *
  * The card fields stay live beside it: both are routes to one session.
+ *
+ * Not offered when a line item has a `frequency`: Braintree never stores a
+ * PayPal account approved this way, so the subscription would have nothing to
+ * renew with.
  */
 export function PaymentSettingBraintreePayPal(props: Props): JSX.Element | null {
   const { setting, currentPaymentSession, isSelected, readonly } = useContext(
     PaymentSettingChildrenContext
   )
+  const { order } = useContext(OrderContext)
   const isBraintree = setting?.type === BRAINTREE_SETTING_TYPE
   const clientToken = useStickySessionValue(currentPaymentSession, readBraintreeClientToken)
 
   // Only the selected setting's button is live: a payment taken through an
   // unselected setting would be taken on a session that is not the selection.
-  const shouldMount = isBraintree && isSelected === true && readonly !== true
+  const shouldMount =
+    isBraintree && isSelected === true && readonly !== true && !hasRecurringLineItems(order)
   if (!shouldMount || clientToken == null || currentPaymentSession == null) return null
 
   // Keyed on the token: Braintree is booted from it once, and a session
